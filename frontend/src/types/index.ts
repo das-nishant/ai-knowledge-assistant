@@ -8,7 +8,6 @@ export interface User {
 export interface Document {
   id: number;
   filename: string;
-  filepath: string;
   file_size: number;
   page_count: number;
   status: 'indexed' | 'processing' | 'failed';

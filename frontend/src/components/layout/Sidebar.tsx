@@ -3,13 +3,11 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { useChatStore } from '../../store/chatStore';
 import {
   LayoutDashboard,
-  MessageSquarePlus,
   MessageSquare,
   FileText,
   History,
   Settings,
   Trash2,
-  Edit2,
   Plus,
   Sparkles,
   X,
@@ -33,7 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
 
   useEffect(() => {
     fetchConversations();
-  }, []);
+  }, [fetchConversations]);
 
   const handleNewChat = () => {
     startNewChat();

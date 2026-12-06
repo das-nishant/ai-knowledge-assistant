@@ -12,17 +12,41 @@ from app.schemas.chat import (
     ConversationUpdateTitle,
     MessageResponse,
     CitationSource,
+    RegenerateRequest,
 )
-from app.services.chat_service import generate_response
+from app.services.chat_service import generate_response, regenerate_last_response
 from app.repositories.conversation_repository import (
     get_conversations_by_user,
     get_conversation,
     update_conversation_title,
     delete_conversation,
+    delete_all_conversations_by_user,
 )
-from app.repositories.message_repository import get_messages
+from app.repositories.message_repository import (
+    get_messages,
+    get_conversation_message_stats,
+)
 
 router = APIRouter(tags=["Chat"])
+
+
+def _format_sources(raw_sources: list[dict] | None) -> list[CitationSource]:
+    if not raw_sources:
+        return []
+    return [
+        CitationSource(
+            filename=s["filename"],
+            page=s.get("page"),
+            content=s["content"],
+        )
+        for s in raw_sources
+    ]
+
+
+def _format_preview(text: str | None) -> str | None:
+    if text and len(text) > 60:
+        return text[:60] + "..."
+    return text
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -39,19 +63,45 @@ def chat(
         document_id=request.document_id,
     )
 
-    formatted_sources = [
-        CitationSource(
-            filename=s["filename"],
-            page=s.get("page"),
-            content=s["content"]
-        ) for s in result["sources"]
-    ]
+    return ChatResponse(
+        response=result["response"],
+        conversation_id=result["conversation_id"],
+        title=result["title"],
+        sources=_format_sources(result["sources"]),
+    )
+
+
+@router.post("/conversations/{conversation_id}/regenerate", response_model=ChatResponse)
+def regenerate_conversation_reply(
+    conversation_id: int,
+    body: RegenerateRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = regenerate_last_response(
+            db=db,
+            user_id=current_user.id,
+            conversation_id=conversation_id,
+            document_id=body.document_id if body else None,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
 
     return ChatResponse(
         response=result["response"],
         conversation_id=result["conversation_id"],
         title=result["title"],
-        sources=formatted_sources,
+        sources=_format_sources(result["sources"]),
     )
 
 
@@ -61,18 +111,20 @@ def list_conversations(
     db: Session = Depends(get_db),
 ):
     conversations = get_conversations_by_user(db=db, user_id=current_user.id)
+    conv_ids = [conv.id for conv in conversations]
+    stats_map = get_conversation_message_stats(db=db, conversation_ids=conv_ids)
+
     results = []
     for conv in conversations:
-        msgs = get_messages(db=db, conversation_id=conv.id)
-        last_msg = msgs[-1].content if msgs else None
+        msg_count, last_msg = stats_map.get(conv.id, (0, None))
         results.append(
             ConversationResponse(
                 id=conv.id,
                 title=conv.title or "New Conversation",
                 created_at=conv.created_at,
                 updated_at=conv.updated_at,
-                message_count=len(msgs),
-                last_message_preview=last_msg[:60] + "..." if last_msg and len(last_msg) > 60 else last_msg,
+                message_count=msg_count,
+                last_message_preview=_format_preview(last_msg),
             )
         )
     return results
@@ -94,15 +146,7 @@ def get_conversation_detail(
     msgs = get_messages(db=db, conversation_id=conv.id)
     formatted_msgs = []
     for m in msgs:
-        sources = None
-        if m.sources and isinstance(m.sources, list):
-            sources = [
-                CitationSource(
-                    filename=s["filename"],
-                    page=s.get("page"),
-                    content=s["content"]
-                ) for s in m.sources
-            ]
+        sources = _format_sources(m.sources) if isinstance(m.sources, list) else None
         formatted_msgs.append(
             MessageResponse(
                 id=m.id,
@@ -141,13 +185,14 @@ def rename_conversation(
             detail="Conversation not found",
         )
     msgs = get_messages(db=db, conversation_id=conv.id)
+    last_msg = msgs[-1].content if msgs else None
     return ConversationResponse(
         id=conv.id,
         title=conv.title,
         created_at=conv.created_at,
         updated_at=conv.updated_at,
         message_count=len(msgs),
-        last_message_preview=msgs[-1].content[:60] if msgs else None,
+        last_message_preview=_format_preview(last_msg),
     )
 
 
@@ -171,8 +216,5 @@ def clear_all_conversations(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    conversations = get_conversations_by_user(db=db, user_id=current_user.id)
-    count = len(conversations)
-    for conv in conversations:
-        delete_conversation(db=db, conversation_id=conv.id, user_id=current_user.id)
+    count = delete_all_conversations_by_user(db=db, user_id=current_user.id)
     return {"message": f"Successfully deleted {count} conversations", "deleted_count": count}

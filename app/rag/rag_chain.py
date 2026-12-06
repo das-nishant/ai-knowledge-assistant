@@ -32,6 +32,7 @@ def generate_rag_response(question: str):
     # Step 4: Generate answer
     response = chain.invoke(
         {
+            "history": [],
             "context": context,
             "question": question,
         }

@@ -52,10 +52,17 @@ def delete_document(db: Session, document_id: int, user_id: int | None = None) -
     return False
 
 
-def update_document_status(db: Session, document_id: int, status: str) -> Document | None:
+def update_document_status(
+    db: Session,
+    document_id: int,
+    status: str,
+    page_count: int | None = None,
+) -> Document | None:
     doc = db.query(Document).filter(Document.id == document_id).first()
     if doc:
         doc.status = status
+        if page_count is not None:
+            doc.page_count = page_count
         db.commit()
         db.refresh(doc)
     return doc

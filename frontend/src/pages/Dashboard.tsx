@@ -28,7 +28,7 @@ export const Dashboard: React.FC = () => {
     fetchDocuments();
     fetchStats();
     fetchConversations();
-  }, []);
+  }, [fetchDocuments, fetchStats, fetchConversations]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {

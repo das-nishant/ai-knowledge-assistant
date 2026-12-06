@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useChatStore } from '../store/chatStore';
 import {
@@ -19,16 +19,45 @@ export const Settings: React.FC = () => {
   const { user, logout, updateUser } = useAuthStore();
   const { clearAllConversations } = useChatStore();
 
+  const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  const scheduleReset = (key: string, fn: () => void, delayMs: number) => {
+    if (timersRef.current[key]) {
+      clearTimeout(timersRef.current[key]);
+    }
+    timersRef.current[key] = setTimeout(fn, delayMs);
+  };
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
+
   // ── Edit Profile ──────────────────────────────────────────
   const [name, setName] = useState(user?.name || '');
   const [nameStatus, setNameStatus] = useState<'idle' | 'saving' | 'ok' | 'err'>('idle');
   const [nameMsg, setNameMsg] = useState('');
 
+  useEffect(() => {
+    if (user?.name) {
+      setName(user.name);
+    }
+  }, [user?.name]);
+
   const handleSaveName = async () => {
-    if (!name.trim() || name.trim() === user?.name) return;
+    const trimmed = name.trim();
+    if (trimmed.length < 2) {
+      setNameStatus('err');
+      setNameMsg('Name must be at least 2 characters.');
+      scheduleReset('name', () => setNameStatus('idle'), 3000);
+      return;
+    }
+    if (trimmed === user?.name) return;
     setNameStatus('saving');
     try {
-      const updated = await authService.updateProfile(name.trim());
+      const updated = await authService.updateProfile(trimmed);
       updateUser(updated);
       setNameStatus('ok');
       setNameMsg('Name updated successfully.');
@@ -36,7 +65,7 @@ export const Settings: React.FC = () => {
       setNameStatus('err');
       setNameMsg(e.response?.data?.detail || 'Failed to update name.');
     }
-    setTimeout(() => setNameStatus('idle'), 3000);
+    scheduleReset('name', () => setNameStatus('idle'), 3000);
   };
 
   // ── Change Password ───────────────────────────────────────
@@ -77,7 +106,7 @@ export const Settings: React.FC = () => {
       setPwStatus('err');
       setPwMsg(e.response?.data?.detail || 'Failed to change password.');
     }
-    setTimeout(() => setPwStatus('idle'), 4000);
+    scheduleReset('pw', () => setPwStatus('idle'), 4000);
   };
 
   // ── Clear All Conversations ───────────────────────────────
@@ -101,7 +130,7 @@ export const Settings: React.FC = () => {
       setClearStatus('err');
       setClearMsg(e.response?.data?.detail || 'Failed to clear conversations.');
     }
-    setTimeout(() => setClearStatus('idle'), 3000);
+    scheduleReset('clear', () => setClearStatus('idle'), 3000);
   };
 
   // ── Shared input style ────────────────────────────────────
@@ -178,7 +207,7 @@ export const Settings: React.FC = () => {
           <StatusLine status={nameStatus} msg={nameMsg} />
           <button
             onClick={handleSaveName}
-            disabled={nameStatus === 'saving' || !name.trim() || name.trim() === user?.name}
+            disabled={nameStatus === 'saving' || name.trim().length < 2 || name.trim() === user?.name}
             className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold transition-all"
           >
             {nameStatus === 'saving' ? 'Saving…' : 'Save Name'}
@@ -209,6 +238,7 @@ export const Settings: React.FC = () => {
                 type="button"
                 onClick={() => setShowCurrentPw((v) => !v)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition-colors"
+                aria-label={showCurrentPw ? 'Hide current password' : 'Show current password'}
               >
                 {showCurrentPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -230,6 +260,7 @@ export const Settings: React.FC = () => {
                 type="button"
                 onClick={() => setShowNewPw((v) => !v)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition-colors"
+                aria-label={showNewPw ? 'Hide new password' : 'Show new password'}
               >
                 {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -251,6 +282,7 @@ export const Settings: React.FC = () => {
                 type="button"
                 onClick={() => setShowConfirmPw((v) => !v)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition-colors"
+                aria-label={showConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
               >
                 {showConfirmPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>

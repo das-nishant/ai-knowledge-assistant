@@ -1,0 +1,280 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+# Configure isolated test environment before importing app modules
+_TMP_DIR = tempfile.TemporaryDirectory()
+os.environ["ENVIRONMENT"] = "test"
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["SECRET_KEY"] = "test-secret-key-for-unit-tests-only"
+os.environ["GROQ_API_KEY"] = "gsk_test_dummy_key"
+os.environ["UPLOAD_DIR"] = os.path.join(_TMP_DIR.name, "documents")
+os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TMP_DIR.name, "chroma_db")
+
+from fastapi.testclient import TestClient
+from langchain_core.documents import Document as LCDocument
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.api.document as document_api
+import app.core.database as core_database
+import app.main as main_app
+from app.core.database import Base, get_db
+from app.rag import retriever
+from app.rag.splitter import clean_text
+from app.services import chat_service
+
+
+TEST_ENGINE = create_engine(
+    "sqlite://",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=TEST_ENGINE)
+
+# Point module-level engine/SessionLocal at isolated SQLite DB for background tasks & lifespan
+core_database.engine = TEST_ENGINE
+core_database.SessionLocal = TestingSessionLocal
+main_app.engine = TEST_ENGINE
+document_api.SessionLocal = TestingSessionLocal
+
+
+def override_get_db():
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+main_app.app.dependency_overrides[get_db] = override_get_db
+
+
+class ApiIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.create_all(bind=TEST_ENGINE)
+        cls.client = TestClient(main_app.app)
+
+    def setUp(self):
+        Base.metadata.drop_all(bind=TEST_ENGINE)
+        Base.metadata.create_all(bind=TEST_ENGINE)
+
+    def _register_and_auth_headers(self, email="alice@example.com", name="Alice Dev", password="password123"):
+        res = self.client.post(
+            "/auth/register",
+            json={"name": name, "email": email, "password": password},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        token = res.json()["access_token"]
+        return {"Authorization": f"Bearer {token}"}, res.json()["user"]
+
+    def test_health_and_home(self):
+        res = self.client.get("/health")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["status"], "healthy")
+        self.assertEqual(body["database"], "connected")
+
+    def test_auth_validation_profile_and_password(self):
+        # Whitespace-only name must fail validation
+        bad_reg = self.client.post(
+            "/auth/register",
+            json={"name": "   ", "email": "ws@example.com", "password": "password123"},
+        )
+        self.assertEqual(bad_reg.status_code, 422)
+
+        headers, user = self._register_and_auth_headers()
+        self.assertEqual(user["name"], "Alice Dev")
+
+        # Update profile rejects whitespace-only names
+        bad_prof = self.client.put("/auth/profile", json={"name": "  "}, headers=headers)
+        self.assertEqual(bad_prof.status_code, 422)
+
+        ok_prof = self.client.put("/auth/profile", json={"name": "  Alice Updated  "}, headers=headers)
+        self.assertEqual(ok_prof.status_code, 200)
+        self.assertEqual(ok_prof.json()["name"], "Alice Updated")
+
+        # Wrong current password rejected
+        bad_pw = self.client.put(
+            "/auth/change-password",
+            json={"current_password": "wrong", "new_password": "newpassword123"},
+            headers=headers,
+        )
+        self.assertEqual(bad_pw.status_code, 400)
+
+        ok_pw = self.client.put(
+            "/auth/change-password",
+            json={"current_password": "password123", "new_password": "newpassword123"},
+            headers=headers,
+        )
+        self.assertEqual(ok_pw.status_code, 200)
+
+        # Login works with new password
+        login_res = self.client.post(
+            "/auth/login",
+            json={"email": "alice@example.com", "password": "newpassword123"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+    def test_document_upload_collision_validation_and_background_status(self):
+        headers, _ = self._register_and_auth_headers()
+
+        # Non-PDF rejected
+        res_txt = self.client.post(
+            "/documents/upload",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+            headers=headers,
+        )
+        self.assertEqual(res_txt.status_code, 400)
+
+        # Empty PDF rejected
+        res_empty = self.client.post(
+            "/documents/upload",
+            files={"file": ("empty.pdf", b"", "application/pdf")},
+            headers=headers,
+        )
+        self.assertEqual(res_empty.status_code, 400)
+
+        # Oversized upload rejected (temporarily lower limit)
+        with patch.object(document_api, "MAX_UPLOAD_SIZE_BYTES", 5):
+            res_big = self.client.post(
+                "/documents/upload",
+                files={"file": ("big.pdf", b"%PDF-1.4-too-big", "application/pdf")},
+                headers=headers,
+            )
+        self.assertEqual(res_big.status_code, 413)
+
+        # Two uploads with the SAME filename do not overwrite on disk or expose filepath
+        fake_pages = [LCDocument(page_content="Artificial intelligence fundamentals.", metadata={"page": 0})]
+        with patch("app.api.document.load_pdf", return_value=fake_pages), \
+             patch("app.api.document.create_vectorstore") as mock_vs:
+            res1 = self.client.post(
+                "/documents/upload",
+                files={"file": ("same.pdf", b"%PDF-1.4 first", "application/pdf")},
+                headers=headers,
+            )
+            res2 = self.client.post(
+                "/documents/upload",
+                files={"file": ("same.pdf", b"%PDF-1.4 second", "application/pdf")},
+                headers=headers,
+            )
+
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res2.status_code, 200)
+        self.assertNotIn("filepath", res1.json())
+        self.assertNotEqual(res1.json()["id"], res2.json()["id"])
+        self.assertEqual(mock_vs.call_count, 2)
+
+        # Background indexing updates status and page_count
+        docs_res = self.client.get("/documents", headers=headers)
+        self.assertEqual(docs_res.status_code, 200)
+        docs = docs_res.json()
+        self.assertEqual(len(docs), 2)
+        for d in docs:
+            self.assertEqual(d["status"], "indexed")
+            self.assertEqual(d["page_count"], 1)
+
+        # Failed PDF extraction sets status='failed' instead of fake 'indexed'
+        with patch("app.api.document.load_pdf", side_effect=RuntimeError("Encrypted PDF")):
+            res_bad = self.client.post(
+                "/documents/upload",
+                files={"file": ("locked.pdf", b"%PDF-1.4 locked", "application/pdf")},
+                headers=headers,
+            )
+        self.assertEqual(res_bad.status_code, 200)
+        docs_after = self.client.get("/documents", headers=headers).json()
+        locked = next(d for d in docs_after if d["filename"] == "locked.pdf")
+        self.assertEqual(locked["status"], "failed")
+
+    def test_chat_regenerate_and_bulk_delete(self):
+        headers, _ = self._register_and_auth_headers()
+
+        fake_llm = MagicMock()
+        fake_llm.invoke.return_value = MagicMock(content="AI Knowledge Title")
+        fake_chain = MagicMock()
+        fake_chain.invoke.side_effect = ["First answer [Page 1]", "Regenerated answer [Page 1]"]
+        retrieved_docs = [
+            LCDocument(
+                page_content="Page 1 of notes.pdf: Neural networks learn patterns.",
+                metadata={"filename": "notes.pdf", "page": 1},
+            )
+        ]
+
+        with patch("app.services.chat_service.get_llm", return_value=fake_llm), \
+             patch("app.services.chat_service.get_chain", return_value=fake_chain), \
+             patch("app.services.chat_service.retrieve_documents", return_value=retrieved_docs):
+
+            chat_res = self.client.post(
+                "/chat",
+                json={"message": "What are neural networks?"},
+                headers=headers,
+            )
+            self.assertEqual(chat_res.status_code, 200)
+            conv_id = chat_res.json()["conversation_id"]
+            self.assertEqual(chat_res.json()["response"], "First answer [Page 1]")
+
+            # Regenerate must replace the assistant reply WITHOUT duplicating the user message
+            regen_res = self.client.post(
+                f"/conversations/{conv_id}/regenerate",
+                json={},
+                headers=headers,
+            )
+            self.assertEqual(regen_res.status_code, 200)
+            self.assertEqual(regen_res.json()["response"], "Regenerated answer [Page 1]")
+
+        detail = self.client.get(f"/conversations/{conv_id}", headers=headers).json()
+        self.assertEqual(len(detail["messages"]), 2)
+        self.assertEqual([m["role"] for m in detail["messages"]], ["user", "assistant"])
+        self.assertEqual(detail["messages"][1]["content"], "Regenerated answer [Page 1]")
+
+        # Conversation summary list reflects exact count without N+1 errors
+        convs = self.client.get("/conversations", headers=headers).json()
+        self.assertEqual(len(convs), 1)
+        self.assertEqual(convs[0]["message_count"], 2)
+
+        # Rename validates non-empty title and formats preview
+        rename_res = self.client.patch(
+            f"/conversations/{conv_id}",
+            json={"title": "  Renamed Chat  "},
+            headers=headers,
+        )
+        self.assertEqual(rename_res.status_code, 200)
+        self.assertEqual(rename_res.json()["title"], "Renamed Chat")
+
+        # Bulk delete clears all conversations
+        del_all = self.client.delete("/conversations", headers=headers)
+        self.assertEqual(del_all.status_code, 200)
+        self.assertEqual(del_all.json()["deleted_count"], 1)
+        self.assertEqual(self.client.get("/conversations", headers=headers).json(), [])
+
+
+class RagHelperTests(unittest.TestCase):
+    def test_clean_text_fixes_hyphenation_and_whitespace(self):
+        raw = "Neural net-\nworks   use\t\tlayers.\n\n\n\nNext section."
+        self.assertEqual(clean_text(raw), "Neural networks use layers.\n\nNext section.")
+
+    def test_extract_target_page(self):
+        self.assertEqual(chat_service.extract_target_page("Summarize page 12"), 12)
+        self.assertEqual(chat_service.extract_target_page("Check p. 5"), 5)
+        self.assertIsNone(chat_service.extract_target_page("No page mentioned"))
+
+    def test_retrieve_documents_mmr_runtime_fallback(self):
+        mmr_retriever = MagicMock()
+        mmr_retriever.invoke.side_effect = RuntimeError("MMR failed on small collection")
+        sim_retriever = MagicMock()
+        sim_retriever.invoke.return_value = [LCDocument(page_content="ok", metadata={"page": 1})]
+
+        with patch("app.rag.retriever.get_retriever", side_effect=[mmr_retriever, sim_retriever]) as mock_get:
+            docs = retriever.retrieve_documents("query", user_id=1, top_k=6, search_type="mmr")
+
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual(mock_get.call_args_list[1].kwargs["search_type"], "similarity")
+
+
+if __name__ == "__main__":
+    unittest.main()

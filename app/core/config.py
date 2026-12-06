@@ -1,11 +1,37 @@
 import os
+import warnings
 from dotenv import load_dotenv
 
 load_dotenv()
 
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 DATABASE_URL = os.getenv("DATABASE_URL")
-SECRET_KEY = os.getenv("SECRET_KEY", "super-secret-key-ai-knowledge-assistant-2026")
+
+_DEV_FALLBACK_SECRET = "dev-only-insecure-secret-key-change-me"
+_raw_secret = os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET_KEY")
+if not _raw_secret:
+    if ENVIRONMENT == "production":
+        raise RuntimeError("SECRET_KEY environment variable must be set in production.")
+    warnings.warn(
+        "SECRET_KEY is not set; using insecure development-only fallback key.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    _raw_secret = _DEV_FALLBACK_SECRET
+
+SECRET_KEY = _raw_secret
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24)))
+
+_raw_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174",
+)
+ALLOWED_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
+
+UPLOAD_DIR = os.getenv("UPLOAD_DIR", "app/data/documents")
+CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "app/data/chroma_db")
+MAX_UPLOAD_SIZE_BYTES = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50")) * 1024 * 1024

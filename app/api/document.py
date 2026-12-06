@@ -1,10 +1,16 @@
 import os
 from pathlib import Path
+from uuid import uuid4
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from langchain_groq import ChatGroq
 
-from app.core.config import GROQ_API_KEY, GROQ_MODEL
+from app.core.config import (
+    GROQ_API_KEY,
+    GROQ_MODEL,
+    MAX_UPLOAD_SIZE_BYTES,
+    UPLOAD_DIR,
+)
 from app.core.database import get_db, SessionLocal
 from app.api.deps import get_current_user
 from app.models.user import User
@@ -24,7 +30,7 @@ router = APIRouter(
     tags=["Documents"],
 )
 
-UPLOAD_FOLDER = "app/data/documents"
+CHUNK_READ_SIZE = 1024 * 1024  # 1 MB
 
 
 def process_indexing_background(
@@ -32,11 +38,13 @@ def process_indexing_background(
     user_id: int,
     document_id: int,
     filename: str,
-    pdf_docs: list,
 ):
-    """Background task to index document vectors into ChromaDB without blocking HTTP response."""
+    """Background task to parse PDF and index vectors into ChromaDB without blocking HTTP upload."""
     db = SessionLocal()
+    page_count = 0
     try:
+        pdf_docs = load_pdf(file_path)
+        page_count = len(pdf_docs) if pdf_docs else 0
         create_vectorstore(
             file_path=file_path,
             user_id=user_id,
@@ -44,10 +52,20 @@ def process_indexing_background(
             filename=filename,
             documents=pdf_docs,
         )
-        update_document_status(db=db, document_id=document_id, status="indexed")
+        update_document_status(
+            db=db,
+            document_id=document_id,
+            status="indexed",
+            page_count=page_count,
+        )
     except Exception as e:
         print(f"Background indexing error for document {document_id}: {e}")
-        update_document_status(db=db, document_id=document_id, status="failed")
+        update_document_status(
+            db=db,
+            document_id=document_id,
+            status="failed",
+            page_count=page_count if page_count > 0 else None,
+        )
     finally:
         db.close()
 
@@ -90,60 +108,69 @@ async def upload_document(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Extract clean basename
-    clean_filename = Path(file.filename).name
+    if not file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing upload filename.",
+        )
 
+    clean_filename = Path(file.filename).name
     if not clean_filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only PDF files are supported.",
         )
 
-    # Ensure user upload folder exists
-    user_upload_dir = Path(UPLOAD_FOLDER) / str(current_user.id)
+    user_upload_dir = Path(UPLOAD_DIR) / str(current_user.id)
     user_upload_dir.mkdir(parents=True, exist_ok=True)
 
-    file_path = user_upload_dir / clean_filename
+    # Prefix stored filename with UUID to avoid overwriting existing files with the same name
+    unique_filename = f"{uuid4().hex}_{clean_filename}"
+    file_path = user_upload_dir / unique_filename
 
-    contents = await file.read()
-    file_size = len(contents)
+    file_size = 0
+    try:
+        with open(file_path, "wb") as buffer:
+            while True:
+                chunk = await file.read(CHUNK_READ_SIZE)
+                if not chunk:
+                    break
+                file_size += len(chunk)
+                if file_size > MAX_UPLOAD_SIZE_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"File exceeds maximum allowed size of {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB.",
+                    )
+                buffer.write(chunk)
+    except HTTPException:
+        if file_path.exists():
+            file_path.unlink(missing_ok=True)
+        raise
 
     if file_size == 0:
+        if file_path.exists():
+            file_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is empty (0 bytes).",
         )
 
-    with open(file_path, "wb") as buffer:
-        buffer.write(contents)
-
-    # Calculate page count once
-    try:
-        pdf_docs = load_pdf(str(file_path))
-        page_count = len(pdf_docs) if pdf_docs else 1
-    except Exception:
-        pdf_docs = []
-        page_count = 1
-
-    # Save to Postgres DB immediately with 'processing' status
     document = create_document(
         db=db,
         filename=clean_filename,
         filepath=str(file_path),
         user_id=current_user.id,
         file_size=file_size,
-        page_count=page_count,
+        page_count=0,
         status="processing",
     )
 
-    # Launch vector store creation asynchronously in background
     background_tasks.add_task(
         process_indexing_background,
         file_path=str(file_path),
         user_id=current_user.id,
         document_id=document.id,
         filename=clean_filename,
-        pdf_docs=pdf_docs,
     )
 
     db.refresh(document)
@@ -165,9 +192,18 @@ def generate_document_summary(
 
     try:
         pdf_docs = load_pdf(doc.filepath)
-        sample_text = "\n\n".join([d.page_content for d in pdf_docs[:6]])[:8000]
+        sample_text = "\n\n".join(
+            d.page_content for d in pdf_docs[:6] if d.page_content and d.page_content.strip()
+        )[:8000]
     except Exception as e:
-        sample_text = f"Document filename: {doc.filename}"
+        print(f"Summary PDF read error for document {document_id}: {e}")
+        sample_text = ""
+
+    if not sample_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Unable to extract readable text from this PDF document.",
+        )
 
     prompt = f"""You are an expert document analyst AI. Generate a comprehensive executive summary for the PDF document '{doc.filename}'.
 
@@ -199,9 +235,10 @@ Provide a structured, beautifully formatted response using Markdown:
         res = llm.invoke(prompt)
         summary_text = res.content
     except Exception as e:
+        print(f"Summary LLM error for document {document_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate summary: {str(e)}",
+            detail="Failed to generate summary. Please try again later.",
         )
 
     return DocumentSummaryResponse(
@@ -225,20 +262,17 @@ def remove_document(
             detail="Document not found",
         )
 
-    # Remove vectors from ChromaDB
     try:
         delete_document_vectors(document_id=doc.id)
     except Exception as e:
         print(f"Notice: vector store delete notice: {e}")
 
-    # Remove file from disk
     if os.path.exists(doc.filepath):
         try:
             os.remove(doc.filepath)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"Notice: file delete notice: {e}")
 
-    # Delete from DB
     delete_document(db=db, document_id=doc.id, user_id=current_user.id)
     return {"message": "Document deleted successfully", "document_id": document_id}
 
@@ -257,17 +291,27 @@ def reindex_document(
             detail="Document file not found",
         )
 
-    # Remove old vectors
-    delete_document_vectors(document_id=doc.id)
-
-    # Re-create vectors
-    create_vectorstore(
-        file_path=doc.filepath,
-        user_id=current_user.id,
-        document_id=doc.id,
-        filename=doc.filename,
-    )
-
-    update_document_status(db=db, document_id=doc.id, status="indexed")
-    db.refresh(doc)
-    return DocumentResponse.model_validate(doc)
+    try:
+        pdf_docs = load_pdf(doc.filepath)
+        delete_document_vectors(document_id=doc.id)
+        create_vectorstore(
+            file_path=doc.filepath,
+            user_id=current_user.id,
+            document_id=doc.id,
+            filename=doc.filename,
+            documents=pdf_docs,
+        )
+        updated = update_document_status(
+            db=db,
+            document_id=doc.id,
+            status="indexed",
+            page_count=len(pdf_docs) if pdf_docs else doc.page_count,
+        )
+        return DocumentResponse.model_validate(updated)
+    except Exception as e:
+        print(f"Reindex error for document {document_id}: {e}")
+        update_document_status(db=db, document_id=doc.id, status="failed")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to re-index document. Verify the PDF contains extractable text.",
+        )

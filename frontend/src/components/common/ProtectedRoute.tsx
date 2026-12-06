@@ -7,7 +7,7 @@ export const ProtectedRoute: React.FC = () => {
 
   useEffect(() => {
     checkAuth();
-  }, []);
+  }, [checkAuth]);
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;

@@ -48,6 +48,7 @@ export const Documents: React.FC = () => {
 
   // Summary State
   const [summaryData, setSummaryData] = useState<DocumentSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [summaryDocName, setSummaryDocName] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
@@ -55,7 +56,7 @@ export const Documents: React.FC = () => {
   useEffect(() => {
     fetchDocuments();
     fetchStats();
-  }, []);
+  }, [fetchDocuments, fetchStats]);
 
   const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchTerm(e.target.value);
@@ -80,11 +81,12 @@ export const Documents: React.FC = () => {
     setSummaryDocName(filename);
     setIsGeneratingSummary(true);
     setSummaryData(null);
+    setSummaryError(null);
     try {
       const res = await documentService.generateSummary(docId);
       setSummaryData(res);
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Failed to generate document summary.');
+      setSummaryError(err.response?.data?.detail || 'Failed to generate document summary.');
     } finally {
       setIsGeneratingSummary(false);
     }
@@ -350,7 +352,7 @@ export const Documents: React.FC = () => {
       )}
 
       {/* AI Summary Modal */}
-      {(isGeneratingSummary || summaryData) && (
+      {(isGeneratingSummary || summaryData || summaryError) && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
           <div className="glass-panel w-full max-w-2xl rounded-2xl p-6 border border-white/10 shadow-2xl space-y-4 max-h-[85vh] flex flex-col relative">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -363,6 +365,7 @@ export const Documents: React.FC = () => {
               <button
                 onClick={() => {
                   setSummaryData(null);
+                  setSummaryError(null);
                   setIsGeneratingSummary(false);
                 }}
                 className="p-1 text-slate-400 hover:text-white"
@@ -377,6 +380,11 @@ export const Documents: React.FC = () => {
                   <span className="w-8 h-8 border-3 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto block" />
                   <p className="text-sm font-medium text-white">Analyzing document structure & key concepts...</p>
                   <p className="text-xs text-slate-500">Generating executive summary with AI Language Model...</p>
+                </div>
+              ) : summaryError ? (
+                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{summaryError}</span>
                 </div>
               ) : (
                 <div className="prose prose-invert prose-sm max-w-none text-slate-200">

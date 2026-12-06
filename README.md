@@ -1,117 +1,123 @@
-# 🚀 AI Knowledge Assistant — Enterprise RAG SaaS Application
+# AI Knowledge Assistant — Full-Stack RAG SaaS Application
 
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![React](https://img.shields.io/badge/Frontend-React%2018-61DAFB?style=flat-square&logo=react)](https://react.dev/)
+[![React](https://img.shields.io/badge/Frontend-React%2019-61DAFB?style=flat-square&logo=react)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Bundler-Vite%208-646CFF?style=flat-square&logo=vite)](https://vitejs.dev/)
 [![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-4169E1?style=flat-square&logo=postgresql)](https://www.postgresql.org/)
 [![ChromaDB](https://img.shields.io/badge/VectorDB-ChromaDB-FF6F61?style=flat-square)](https://www.trychroma.com/)
-[![Groq](https://img.shields.io/badge/LLM-Groq%20Llama%203.1-F05032?style=flat-square)](https://groq.com/)
-[![TailwindCSS](https://img.shields.io/badge/Styling-TailwindCSS-38BDF8?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
+[![Groq](https://img.shields.io/badge/LLM-Groq%20AI-F05032?style=flat-square)](https://groq.com/)
+[![TailwindCSS](https://img.shields.io/badge/Styling-TailwindCSS%20v4-38BDF8?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
 
-A production-grade, full-stack **Retrieval-Augmented Generation (RAG)** SaaS web application built with **FastAPI**, **React + Vite**, **PostgreSQL**, **ChromaDB**, and **Groq Llama 3.1 8B Instant**.
+A full-stack **Retrieval-Augmented Generation (RAG)** SaaS application built with **FastAPI**, **React + TypeScript + Vite**, **PostgreSQL**, **ChromaDB**, and **Groq LLM** (`openai/gpt-oss-20b` by default via `GROQ_MODEL`).
 
-The platform allows users to upload PDF documents, ask natural language questions, generate instant AI Executive Summaries, and receive grounded answers with precise physical page citations and source snippet popovers.
-
----
----
-
-## 📌 Key Features
-
-- ⚡ **Instant Non-Blocking PDF Upload & Async Indexing**: Upload PDFs in **< 150 milliseconds** using FastAPI `BackgroundTasks`. Vector embeddings are generated asynchronously without blocking the server.
-- 📌 **AI Executive Summary & Key Takeaways Generator**: Click **AI Summary** on any uploaded PDF to instantly generate an Executive Summary, Key Takeaways, and Suggested Questions powered by Groq Llama 3.1.
-- 🔍 **Smart Page Query Detection & 1-Indexed Citations**: Automated regex parser detects queries like `"page 5"` or `"tell me about page number 50"`, performing targeted ChromaDB metadata filters matching physical PDF pages 1-to-1.
-- 🛡️ **Token Safety & Groq 6000 TPM Fallback**: Strict 4,000-character prompt context budgeting and 413 rate-limit retry handlers prevent token overflow errors.
-- 📥 **Export Chat History to Markdown (`.md`)**: Download Q&A conversation threads with dates, questions, answers, and source citations as clean Markdown files.
-- 🔐 **JWT Auth & Multi-Tenant User Isolation**: User registration, login, and tenant isolation across PostgreSQL databases and ChromaDB metadata tags (`user_id`, `document_id`).
-- 🎨 **Modern Glassmorphism UI**: Dashboard analytics, interactive citation popovers, document search filtering, title renaming, and dark mode theme.
+Users can upload private PDF documents, generate instant AI executive summaries, ask natural follow-up questions, and receive grounded answers with inline `[Page X]` citations and interactive source snippet previews.
 
 ---
 
-## 🏗️ System Architecture
+## Key Features
+
+- **Non-Blocking PDF Upload & Background Indexing**: Streams uploads with configurable size limits (default `50 MB`), UUID-prefixed collision-safe filenames, and FastAPI `BackgroundTasks` for PDF parsing and ChromaDB embedding. Tracks live `processing`, `indexed`, and `failed` status.
+- **Upgraded RAG Retrieval Pipeline**:
+  - **MMR (Maximal Marginal Relevance) Search** (`k=6`, `lambda_mult=0.7`) with automatic runtime fallback to similarity search.
+  - **Conversational Query Reformulation**: Rewrites follow-up questions (e.g., *"How many layers does it have?"*) into standalone search queries using recent chat turns.
+  - **Smart Page Filtering**: Detects page references (`"page 5"`, `"p. 12"`, `"page number 50"`) and merges targeted 1-indexed ChromaDB page results.
+  - **PDF Text Cleaning**: Fixes broken hyphenations across line breaks and normalizes whitespace before chunking (`chunk_size=1000`, `chunk_overlap=200`).
+- **Grounded Answers, Citations & Regenerate**: System prompt enforces document-grounded answers with inline `[Page X]` citations, clickable source snippet modals, and clean response regeneration (`POST /conversations/{id}/regenerate`) without duplicating user messages.
+- **Token Budget & Rate-Limit Protection**: `8,000`-character context budget with automatic `413` / TPM fallback retry.
+- **AI Executive Summaries**: One-click **AI Summary** modal generating an executive overview, key takeaways, and suggested questions per PDF.
+- **Account & History Controls**: JWT authentication, password visibility toggles, Edit Profile, Change Password, conversation search/rename/bulk-clear, and one-click Markdown (`.md`) chat export.
+- **Multi-Tenant Isolation**: Documents, conversations, and ChromaDB metadata (`user_id`, `document_id`) are strictly isolated per user.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    User([👤 User Browser]) -->|React + Vite Frontend| FE[Vite Dev / Prod Bundle]
-    FE -->|HTTP / REST API + JWT Bearer| API[FastAPI Backend Engine]
-    
+    User([User Browser]) -->|React 19 + Vite + TypeScript| FE[Frontend SPA]
+    FE -->|REST API + JWT Bearer| API[FastAPI Backend]
+
     subgraph Backend Services
-        API --> Auth[Auth Service - JWT / Passlib]
+        API --> Auth[Auth & Profile - JWT / Bcrypt]
         API --> DocService[Document Service]
         API --> ChatService[RAG Chat Engine]
     end
-    
+
     subgraph Data & Storage Layers
-        Auth --> DB[(PostgreSQL Database)]
+        Auth --> DB[(PostgreSQL)]
         DocService --> DB
-        DocService --> Disk[PDF File Storage]
-        DocService --> BG[FastAPI Background Indexer]
-        
-        BG --> Splitter[Recursive Text Splitter]
-        Splitter --> Embeddings[HuggingFace Embeddings Model]
+        DocService --> Disk[UUID-Scoped PDF Storage]
+        DocService --> BG[Background Indexer]
+
+        BG --> Loader[PyPDFLoader + Text Cleaner]
+        Loader --> Splitter[Recursive Text Splitter]
+        Splitter --> Embeddings[HuggingFace all-MiniLM-L6-v2]
         Embeddings --> Chroma[(ChromaDB Vector Store)]
-        
+
         ChatService --> Chroma
-        ChatService --> LLM[Groq Llama 3.1 8B Instant LLM]
+        ChatService --> LLM[Groq LLM via GROQ_MODEL]
     end
 ```
 
 ---
 
-## 📂 Project Directory Structure
+## Project Directory Structure
 
 ```text
 ai-knowledge-assistant/
-├── app/                        # FastAPI Backend Application
-│   ├── main.py                 # FastAPI App Entrypoint, CORS, DB Column Sync
-│   ├── api/                    # API Route Controllers
-│   │   ├── auth.py             # User Register, Login, Me Endpoints
-│   │   ├── document.py         # Document Upload, Summary, Delete, Stats, Reindex
-│   │   ├── chat.py             # RAG Chat Q&A & Conversation History Endpoints
-│   │   └── deps.py             # Dependency Injection (Auth Token & DB Session)
-│   ├── core/                   # System Configuration & Security
-│   │   ├── config.py           # Environment Variables (DB URL, Groq API Key)
-│   │   ├── database.py         # SQLAlchemy DB Session & Engine setup
-│   │   └── security.py         # JWT Token Generation & Password Hashing
-│   ├── models/                 # SQLAlchemy Database Models
-│   │   ├── user.py             # User Table Schema
-│   │   ├── document.py         # Document Table Schema
-│   │   └── conversation.py     # Conversation & Message Table Schemas
-│   ├── rag/                    # RAG Pipeline Engine
-│   │   ├── loader.py           # PyPDFLoader Document Extractor
-│   │   ├── splitter.py         # RecursiveCharacterTextSplitter (1000 chars)
-│   │   ├── embeddings.py       # Global In-Memory Cached Embedding Model
-│   │   ├── vectorstore.py      # ChromaDB Vector Storage & 1-Indexed Metadata
-│   │   └── retriever.py        # Vector Similarity & Page Filter Retriever
-│   ├── repositories/           # Database Access Layer (Queries & CRUD)
-│   ├── schemas/                # Pydantic Schemas & DTOs
-│   └── services/               # Core Business & Chat Logic
-│       └── chat_service.py     # Grounded Q&A, Page Extraction & Token Budgeting
-│
-├── frontend/                   # React + Vite + TypeScript Frontend
-│   ├── src/
-│   │   ├── components/         # Layout, Navbar, Sidebar, Protected Routes
-│   │   ├── pages/              # Dashboard, Chat, Documents, History, Settings
-│   │   ├── services/           # Axios API Services (Auth, Documents, Chat)
-│   │   ├── store/              # Zustand State Management Stores
-│   │   └── types/              # TypeScript Interfaces & DTOs
-│   ├── package.json            # Node.js Dependencies
-│   └── vite.config.ts          # Vite Configuration & Dev Server
-│
-├── requirements.txt            # Python Dependencies
-├── .env                        # Environment Variables Configuration
-└── README.md                   # Project Documentation
+├── app/
+│   ├── main.py                         # FastAPI app, lifespan DB init, CORS, /health
+│   ├── api/
+│   │   ├── auth.py                     # Register, login, profile update, password change
+│   │   ├── chat.py                     # Chat Q&A, regenerate, conversation CRUD & bulk clear
+│   │   ├── document.py                 # PDF upload, stats, AI summary, delete, reindex
+│   │   └── deps.py                     # JWT auth & DB session dependencies
+│   ├── core/
+│   │   ├── config.py                   # Env config (DB, Groq, JWT, CORS, storage paths)
+│   │   ├── database.py                 # SQLAlchemy engine & SessionLocal
+│   │   └── security.py                 # Bcrypt password hashing & JWT helpers
+│   ├── models/                         # SQLAlchemy ORM models (User, Document, Conversation, Message)
+│   ├── prompts/
+│   │   ├── rag_prompt.py               # Grounded RAG prompt with history & citation rules
+│   │   └── chat_prompt.py              # General conversational prompt template
+│   ├── rag/
+│   │   ├── loader.py                   # PyPDFLoader PDF text extractor
+│   │   ├── splitter.py                 # Hyphen/whitespace cleaner & chunk splitter
+│   │   ├── embeddings.py               # Cached HuggingFace sentence-transformer model
+│   │   ├── vectorstore.py              # ChromaDB indexing (1-indexed pages) & vector deletion
+│   │   ├── retriever.py                # MMR / similarity retrieval with runtime fallback
+│   │   └── rag_chain.py                # Standalone RAG helper chain
+│   ├── repositories/                   # PostgreSQL CRUD & batched conversation stats queries
+│   ├── schemas/                        # Pydantic v2 request/response schemas & validators
+│   └── services/
+│       └── chat_service.py             # Query reformulation, RAG pipeline & regenerate logic
+├── frontend/
+│   ├── index.html                      # App entry HTML
+│   ├── package.json                    # Frontend dependencies & scripts
+│   ├── vite.config.ts                  # Vite config & /api dev proxy
+│   └── src/
+│       ├── components/                 # Layout, Navbar, Sidebar, ProtectedRoute
+│       ├── pages/                      # Login, Register, Dashboard, Chat, Documents, History, Settings
+│       ├── services/                   # Axios client (VITE_API_BASE_URL) & API wrappers
+│       ├── store/                      # Zustand state stores (auth, chat, document polling)
+│       └── types/                      # TypeScript interfaces
+├── tests/
+│   └── test_api.py                     # FastAPI integration & RAG helper unit tests
+├── .env.example                        # Environment variable template
+├── .gitignore
+├── requirements.txt
+└── README.md
 ```
 
 ---
 
-## 🛠️ Prerequisites & Installation Guide
+## Prerequisites & Local Setup
 
 ### Prerequisites
-- **Python**: 3.10 or higher
-- **Node.js**: 18.0 or higher
-- **PostgreSQL**: Local PostgreSQL server or cloud database instance
-
----
+- **Python** 3.10+
+- **Node.js** 18+
+- **PostgreSQL** (local service or cloud instance such as Neon / Supabase)
+- **Groq API Key** ([console.groq.com](https://console.groq.com/))
 
 ### 1. Backend Setup (FastAPI)
 
@@ -121,7 +127,7 @@ ai-knowledge-assistant/
    cd ai-knowledge-assistant
    ```
 
-2. **Create and activate a Python virtual environment**:
+2. **Create and activate a virtual environment**:
    ```powershell
    python -m venv venv
    .\venv\Scripts\Activate
@@ -132,66 +138,94 @@ ai-knowledge-assistant/
    pip install -r requirements.txt
    ```
 
-4. **Configure Environment Variables (`.env`)**:
-   Create a `.env` file in the root directory:
+4. **Configure environment variables**:
+   Copy `.env.example` to `.env` in the project root and fill in your values:
    ```env
-   DATABASE_URL=postgresql://postgres:Junior03@localhost:5432/ai_knowledge_assistant
-   SECRET_KEY=your_super_secret_jwt_key_here
+   DATABASE_URL=postgresql://postgres:your_postgres_password@localhost:5432/ai_knowledge_assistant
+   ENVIRONMENT=development
+   SECRET_KEY=replace_with_a_strong_random_secret_key
    GROQ_API_KEY=gsk_your_groq_api_key_here
    GROQ_MODEL=openai/gpt-oss-20b
+   ALLOWED_ORIGINS=http://localhost:5173,http://localhost:5174
+   UPLOAD_DIR=app/data/documents
+   CHROMA_PERSIST_DIR=app/data/chroma_db
+   MAX_UPLOAD_SIZE_MB=50
    ```
 
-5. **Start the FastAPI Backend Server**:
+5. **Start the FastAPI backend**:
    ```powershell
-   uvicorn app.main:app --reload --port 8000
+   .\venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
    ```
-   The backend API will run at `http://localhost:8000` (Swagger UI at `http://localhost:8000/docs`).
-
----
+   API runs at `http://localhost:8000` (Swagger docs at `http://localhost:8000/docs`).
 
 ### 2. Frontend Setup (React + Vite)
 
-1. **Navigate to the `frontend` directory**:
+1. **Navigate to `frontend` and install packages**:
    ```powershell
    cd frontend
-   ```
-
-2. **Install Node.js dependencies**:
-   ```powershell
    npm install
    ```
 
-3. **Start the Vite Development Server**:
+2. **Start the Vite dev server**:
    ```powershell
    npm run dev
    ```
-   The frontend application will launch at `http://localhost:5173`.
+   App runs at `http://localhost:5173`. Optionally set `VITE_API_BASE_URL` in `frontend/.env` to point at a remote backend URL.
 
 ---
 
-## 📡 API Reference Summary
+## Running Tests & Quality Checks
+
+**Backend unit & API integration tests** (uses isolated in-memory SQLite and mocked RAG/LLM calls):
+```powershell
+.\venv\Scripts\python.exe -m unittest tests\test_api.py -v
+```
+
+**Frontend lint & production build**:
+```powershell
+cd frontend
+npm run lint
+npm run build
+```
+
+---
+
+## Deployment Guide
+
+1. **Database**: Create a PostgreSQL instance on [Neon](https://neon.tech/) or [Supabase](https://supabase.com/) and copy the connection URL.
+2. **Backend (Render / Railway)**:
+   - Build command: `pip install -r requirements.txt`
+   - Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+   - Set `ENVIRONMENT=production`, `DATABASE_URL`, `SECRET_KEY`, `GROQ_API_KEY`, `GROQ_MODEL`, and `ALLOWED_ORIGINS` (your deployed frontend URL).
+   - Mount a persistent disk and point `UPLOAD_DIR` and `CHROMA_PERSIST_DIR` to the mounted path so PDFs and vectors persist across restarts.
+3. **Frontend (Vercel / Netlify)**:
+   - Root directory: `frontend`
+   - Build command: `npm run build` (`dist` output)
+   - Set `VITE_API_BASE_URL` to your deployed backend URL.
+
+---
+
+## API Reference
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
+| `/` | `GET` | Service status banner |
+| `/health` | `GET` | Live database & service health check |
 | `/auth/register` | `POST` | Register a new user account |
-| `/auth/login` | `POST` | Authenticate user and issue JWT access token |
-| `/auth/me` | `GET` | Fetch authenticated user profile details |
-| `/documents` | `GET` | List user documents with search filter |
-| `/documents/stats` | `GET` | Get total documents, page count, and storage stats |
-| `/documents/upload` | `POST` | Upload PDF and start background vector indexing |
-| `/documents/{id}/summary` | `POST` | Generate AI Executive Summary & Key Takeaways |
-| `/documents/{id}` | `DELETE` | Delete document, disk file, and vector embeddings |
-| `/documents/{id}/reindex` | `POST` | Re-index document chunks into ChromaDB |
-| `/chat` | `POST` | Send RAG Q&A prompt and receive cited response |
-| `/conversations` | `GET` | List past conversation history |
-| `/conversations/{id}` | `GET` | Get message trajectory for a conversation |
-| `/conversations/{id}` | `PUT` | Rename conversation title |
-| `/conversations/{id}` | `DELETE` | Delete conversation history |
-
----
-
- 
-
-  
-**Project**: AI Knowledge Assistant (Full-Stack RAG SaaS)  
- 
+| `/auth/login` | `POST` | Authenticate user and issue JWT token |
+| `/auth/me` | `GET` | Fetch current authenticated user profile |
+| `/auth/profile` | `PUT` | Update current user display name |
+| `/auth/change-password` | `PUT` | Change current user password |
+| `/documents` | `GET` | List user documents (supports `?search=`) |
+| `/documents/stats` | `GET` | Get document count, page count, and storage size |
+| `/documents/upload` | `POST` | Upload PDF and queue background vector indexing |
+| `/documents/{id}/summary` | `POST` | Generate AI executive summary & key takeaways |
+| `/documents/{id}/reindex` | `POST` | Re-index PDF chunks into ChromaDB |
+| `/documents/{id}` | `DELETE` | Delete PDF file, DB record, and Chroma vectors |
+| `/chat` | `POST` | Ask a RAG question and receive a cited answer |
+| `/conversations` | `GET` | List user conversations with counts and previews |
+| `/conversations` | `DELETE` | Delete all conversations for the current user |
+| `/conversations/{id}` | `GET` | Get conversation details and message history |
+| `/conversations/{id}` | `PATCH` | Rename a conversation title |
+| `/conversations/{id}/regenerate` | `POST` | Regenerate the last assistant reply without duplicating the prompt |
+| `/conversations/{id}` | `DELETE` | Delete a single conversation |

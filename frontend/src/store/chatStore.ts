@@ -12,12 +12,14 @@ interface ChatState {
   isLoadingMessages: boolean;
   isSending: boolean;
   error: string | null;
-  
+
+  clearError: () => void;
   setSelectedDocumentId: (docId: number | null) => void;
   fetchConversations: () => Promise<void>;
   selectConversation: (conversationId: number) => Promise<void>;
   startNewChat: () => void;
   sendMessage: (prompt: string) => Promise<void>;
+  regenerateLastMessage: () => Promise<void>;
   renameConversation: (conversationId: number, title: string) => Promise<void>;
   deleteConversation: (conversationId: number) => Promise<void>;
   clearAllConversations: () => void;
@@ -33,6 +35,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isLoadingMessages: false,
   isSending: false,
   error: null,
+
+  clearError: () => set({ error: null }),
 
   setSelectedDocumentId: (docId: number | null) => set({ selectedDocumentId: docId }),
 
@@ -50,7 +54,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   selectConversation: async (conversationId: number) => {
-    set({ currentConversationId: conversationId, isLoadingMessages: true });
+    set({ currentConversationId: conversationId, isLoadingMessages: true, error: null });
     try {
       const detail = await chatService.getConversationDetail(conversationId);
       set({
@@ -78,7 +82,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   sendMessage: async (prompt: string) => {
     const { currentConversationId, selectedDocumentId, messages } = get();
 
-    // Optimistically add user message to list
     const tempUserMsg: Message = {
       id: Date.now(),
       role: 'user',
@@ -114,11 +117,56 @@ export const useChatStore = create<ChatState>((set, get) => ({
         isSending: false,
       }));
 
-      // Refresh conversation list to get latest preview/timestamp
       get().fetchConversations();
     } catch (err: any) {
       set({
         error: err.response?.data?.detail || 'Failed to generate AI response',
+        isSending: false,
+      });
+    }
+  },
+
+  regenerateLastMessage: async () => {
+    const { currentConversationId, selectedDocumentId, messages, isSending } = get();
+    if (!currentConversationId || isSending) return;
+
+    const lastUserIndex = [...messages].reverse().findIndex((m) => m.role === 'user');
+    if (lastUserIndex === -1) return;
+    const cutoffIndex = messages.length - 1 - lastUserIndex;
+    const previousMessages = messages;
+
+    // Keep up through the last user prompt while awaiting regenerated answer
+    set({
+      messages: messages.slice(0, cutoffIndex + 1),
+      isSending: true,
+      error: null,
+    });
+
+    try {
+      const res = await chatService.regenerateMessage(
+        currentConversationId,
+        selectedDocumentId || undefined
+      );
+
+      const assistantMsg: Message = {
+        id: Date.now() + 1,
+        role: 'assistant',
+        content: res.response,
+        sources: res.sources,
+        created_at: new Date().toISOString(),
+      };
+
+      set((state) => ({
+        currentTitle: res.title || state.currentTitle,
+        messages: [...state.messages, assistantMsg],
+        isSending: false,
+      }));
+
+      get().fetchConversations();
+    } catch (err: any) {
+      set({
+        messages: previousMessages,
+        error: err.response?.data?.detail || 'Failed to regenerate AI response',
         isSending: false,
       });
     }

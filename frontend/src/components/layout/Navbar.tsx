@@ -1,6 +1,6 @@
 import React from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { Bot, LogOut, User as UserIcon, Sparkles, Menu } from 'lucide-react';
+import { Bot, LogOut, User as UserIcon, Menu } from 'lucide-react';
 
 interface NavbarProps {
   onToggleMobileMenu?: () => void;

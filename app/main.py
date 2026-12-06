@@ -1,45 +1,60 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.document import router as document_router
 
-from app.core.database import Base, engine
-import app.models
+from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT
+from app.core.database import Base, engine, get_db
+import app.models  # noqa: F401 — ensure all ORM models are registered on Base
 
-# Auto-sync database columns if pre-existing tables are missing new fields
-try:
-    with engine.connect() as conn:
-        conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
-        conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT 0;'))
-        conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS page_count INTEGER DEFAULT 0;'))
-        conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT \'indexed\';'))
-        conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
-        conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();'))
-        conn.execute(text('ALTER TABLE messages ADD COLUMN IF NOT EXISTS sources JSON;'))
-        conn.commit()
-except Exception as e:
-    print(f"DB auto-sync notice: {e}")
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+def _init_database():
+    """Create missing tables and auto-sync schema columns on app startup."""
+    try:
+        Base.metadata.create_all(bind=engine)
+        if engine.dialect.name == "postgresql":
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
+                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT 0;'))
+                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS page_count INTEGER DEFAULT 0;'))
+                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT \'indexed\';'))
+                conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
+                conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();'))
+                conn.execute(text('ALTER TABLE messages ADD COLUMN IF NOT EXISTS sources JSON;'))
+                conn.commit()
+    except Exception as e:
+        print(f"DB startup sync notice: {e}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _init_database()
+    yield
+
 
 app = FastAPI(
     title="AI Knowledge Assistant",
     description="Production RAG AI Knowledge Assistant API powered by FastAPI, ChromaDB, and Groq LLM",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
-# Enable CORS for frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+allow_wildcard = "*" in ALLOWED_ORIGINS
+cors_kwargs: dict = {
+    "allow_origins": ALLOWED_ORIGINS,
+    "allow_credentials": not allow_wildcard,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+}
+if not allow_wildcard and ENVIRONMENT != "production":
+    cors_kwargs["allow_origin_regex"] = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+
+app.add_middleware(CORSMiddleware, **cors_kwargs)
 
 # Register Routers
 app.include_router(auth_router)
@@ -52,14 +67,22 @@ def home():
     return {
         "message": "AI Knowledge Assistant API is running",
         "status": "online",
-        "version": "1.0.0"
+        "version": "1.0.0",
     }
 
 
 @app.get("/health")
-def health():
+def health(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        db_status = "connected"
+        overall = "healthy"
+    except Exception:
+        db_status = "disconnected"
+        overall = "degraded"
+
     return {
-        "status": "healthy",
-        "database": "connected",
-        "rag_engine": "ready"
+        "status": overall,
+        "database": db_status,
+        "rag_engine": "ready",
     }

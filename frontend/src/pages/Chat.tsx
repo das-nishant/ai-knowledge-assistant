@@ -22,6 +22,7 @@ import {
   Layers,
   X,
   RotateCcw,
+  AlertCircle,
 } from 'lucide-react';
 
 export const Chat: React.FC = () => {
@@ -31,8 +32,11 @@ export const Chat: React.FC = () => {
     currentConversationId,
     selectedDocumentId,
     isSending,
+    error,
+    clearError,
     setSelectedDocumentId,
     sendMessage,
+    regenerateLastMessage,
     startNewChat,
     renameConversation,
   } = useChatStore();
@@ -50,7 +54,7 @@ export const Chat: React.FC = () => {
 
   useEffect(() => {
     fetchDocuments();
-  }, []);
+  }, [fetchDocuments]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -112,13 +116,8 @@ export const Chat: React.FC = () => {
   };
 
   const handleRegenerateLast = () => {
-    if (messages.length >= 2) {
-      const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
-      if (lastUserMsg && !isSending) {
-        // Remove the last assistant message from UI before regenerating
-        // so we don't show duplicate; the new response replaces it
-        sendMessage(lastUserMsg.content);
-      }
+    if (messages.length >= 2 && !isSending) {
+      regenerateLastMessage();
     }
   };
 
@@ -364,7 +363,18 @@ export const Chat: React.FC = () => {
       </div>
 
       {/* Input Form Footer */}
-      <div className="p-4 border-t border-white/10 bg-slate-900/90 shrink-0">
+      <div className="p-4 border-t border-white/10 bg-slate-900/90 shrink-0 space-y-2">
+        {error && (
+          <div className="max-w-4xl mx-auto p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button onClick={clearError} className="p-0.5 hover:text-white" aria-label="Dismiss error">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         <form onSubmit={handleSend} className="max-w-4xl mx-auto relative flex items-end gap-2">
           <div className="relative flex-1 bg-slate-900 border border-white/15 rounded-2xl focus-within:border-indigo-500 transition-colors shadow-inner">
             <textarea

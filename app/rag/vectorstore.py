@@ -1,13 +1,11 @@
 """Vector store utilities for the RAG pipeline."""
-from langchain_chroma import Chroma
-from langchain_core.documents import Document as LCDocument
 import os
+from langchain_chroma import Chroma
 
+from app.core.config import CHROMA_PERSIST_DIR
 from app.rag.loader import load_pdf
 from app.rag.splitter import split_documents
 from app.rag.embeddings import get_embedding_model
-
-CHROMA_PERSIST_DIR = "app/data/chroma_db"
 
 
 def get_vectorstore():
@@ -29,26 +27,19 @@ def create_vectorstore(
 
     # Use pre-loaded documents if provided, otherwise load from disk
     if documents is None:
-        try:
-            documents = load_pdf(file_path)
-        except Exception as e:
-            print(f"Warning: load_pdf error for {file_path}: {e}")
-            documents = []
+        documents = load_pdf(file_path)
 
-    # Split PDF into context chunks
-    if documents:
-        chunks = split_documents(documents)
-    else:
-        chunks = []
+    if not documents:
+        raise ValueError(f"No readable pages found in '{clean_filename}'.")
 
-    # Fallback if no text chunks extracted (e.g., image-only or empty PDF)
+    # Filter pages that contain actual text before splitting
+    non_empty_docs = [doc for doc in documents if doc.page_content and doc.page_content.strip()]
+    if not non_empty_docs:
+        raise ValueError(f"No extractable text found in '{clean_filename}'.")
+
+    chunks = split_documents(non_empty_docs)
     if not chunks:
-        chunks = [
-            LCDocument(
-                page_content=f"Document title: {clean_filename}. No extractable text found in file.",
-                metadata={"page": 1}
-            )
-        ]
+        raise ValueError(f"Failed to produce text chunks for '{clean_filename}'.")
 
     # Enrich metadata and prepend page headers for page-specific embeddings
     for chunk in chunks:
@@ -57,26 +48,23 @@ def create_vectorstore(
             chunk.metadata["user_id"] = int(user_id)
         if document_id is not None:
             chunk.metadata["document_id"] = int(document_id)
-        
+
         page_num = 1
         if "page" in chunk.metadata:
             try:
                 raw_page = int(chunk.metadata["page"])
-                # PyPDFLoader metadata['page'] is 0-indexed. Always add 1 for 1-indexed pages.
+                # PyPDFLoader metadata['page'] is 0-indexed. Convert to 1-indexed pages.
                 page_num = raw_page + 1
                 chunk.metadata["page"] = page_num
             except (ValueError, TypeError):
                 chunk.metadata["page"] = 1
 
-        # Prepend explicit page header so dense embeddings match queries like 'page 5' or 'page 12'
+        # Prepend explicit page header so dense embeddings match queries like 'page 5'
         header = f"Page {page_num} of {clean_filename}: "
         if not chunk.page_content.startswith("Page "):
             chunk.page_content = header + chunk.page_content
 
-    # Embedding model (uses globally cached model instance)
     embeddings = get_embedding_model()
-
-    # Store in ChromaDB
     vectorstore = Chroma.from_documents(
         documents=chunks,
         embedding=embeddings,
@@ -86,10 +74,9 @@ def create_vectorstore(
     return vectorstore
 
 
-def delete_document_vectors(document_id: int):
+def delete_document_vectors(document_id: int) -> bool:
     try:
         vectorstore = get_vectorstore()
-        # Delete items matching document_id metadata
         vectorstore._collection.delete(where={"document_id": int(document_id)})
         return True
     except Exception as e:

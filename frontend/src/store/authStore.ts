@@ -13,11 +13,21 @@ interface AuthState {
   checkAuth: () => Promise<void>;
 }
 
+const parseStoredUser = (): User | null => {
+  const raw = localStorage.getItem('user');
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as User;
+  } catch {
+    localStorage.removeItem('user');
+    return null;
+  }
+};
+
 const savedToken = localStorage.getItem('token');
-const savedUser = localStorage.getItem('user');
 
 export const useAuthStore = create<AuthState>((set) => ({
-  user: savedUser ? JSON.parse(savedUser) : null,
+  user: parseStoredUser(),
   token: savedToken || null,
   isAuthenticated: !!savedToken,
   isLoading: false,

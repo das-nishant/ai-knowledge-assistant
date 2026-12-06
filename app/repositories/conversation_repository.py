@@ -1,8 +1,13 @@
+from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from app.models.conversation import Conversation
 
 
-def create_conversation(db: Session, user_id: int | None = None, title: str | None = "New Conversation") -> Conversation:
+def create_conversation(
+    db: Session,
+    user_id: int | None = None,
+    title: str | None = "New Conversation",
+) -> Conversation:
     conversation = Conversation(user_id=user_id, title=title)
     db.add(conversation)
     db.commit()
@@ -10,7 +15,11 @@ def create_conversation(db: Session, user_id: int | None = None, title: str | No
     return conversation
 
 
-def get_conversation(db: Session, conversation_id: int, user_id: int | None = None) -> Conversation | None:
+def get_conversation(
+    db: Session,
+    conversation_id: int,
+    user_id: int | None = None,
+) -> Conversation | None:
     query = db.query(Conversation).filter(Conversation.id == conversation_id)
     if user_id is not None:
         query = query.filter(Conversation.user_id == user_id)
@@ -24,7 +33,19 @@ def get_conversations_by_user(db: Session, user_id: int | None = None):
     return query.order_by(Conversation.updated_at.desc()).all()
 
 
-def update_conversation_title(db: Session, conversation_id: int, title: str, user_id: int | None = None) -> Conversation | None:
+def touch_conversation(db: Session, conversation: Conversation) -> Conversation:
+    conversation.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(conversation)
+    return conversation
+
+
+def update_conversation_title(
+    db: Session,
+    conversation_id: int,
+    title: str,
+    user_id: int | None = None,
+) -> Conversation | None:
     conv = get_conversation(db, conversation_id, user_id)
     if conv:
         conv.title = title
@@ -33,10 +54,24 @@ def update_conversation_title(db: Session, conversation_id: int, title: str, use
     return conv
 
 
-def delete_conversation(db: Session, conversation_id: int, user_id: int | None = None) -> bool:
+def delete_conversation(
+    db: Session,
+    conversation_id: int,
+    user_id: int | None = None,
+) -> bool:
     conv = get_conversation(db, conversation_id, user_id)
     if conv:
         db.delete(conv)
         db.commit()
         return True
     return False
+
+
+def delete_all_conversations_by_user(db: Session, user_id: int) -> int:
+    convs = db.query(Conversation).filter(Conversation.user_id == user_id).all()
+    count = len(convs)
+    for conv in convs:
+        db.delete(conv)
+    if count:
+        db.commit()
+    return count

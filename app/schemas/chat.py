@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class CitationSource(BaseModel):
@@ -11,6 +11,18 @@ class CitationSource(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     conversation_id: int | None = None
+    document_id: int | None = None
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Message cannot be empty.")
+        return cleaned
+
+
+class RegenerateRequest(BaseModel):
     document_id: int | None = None
 
 
@@ -28,8 +40,7 @@ class MessageResponse(BaseModel):
     sources: list[CitationSource] | None = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ConversationResponse(BaseModel):
@@ -40,8 +51,7 @@ class ConversationResponse(BaseModel):
     message_count: int = 0
     last_message_preview: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ConversationDetailResponse(BaseModel):
@@ -51,9 +61,16 @@ class ConversationDetailResponse(BaseModel):
     updated_at: datetime
     messages: list[MessageResponse] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ConversationUpdateTitle(BaseModel):
     title: str
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be empty.")
+        return cleaned[:200]

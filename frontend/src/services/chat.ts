@@ -43,6 +43,17 @@ export const chatService = {
     await api.delete(`/conversations/${conversationId}`);
   },
 
+  async regenerateMessage(
+    conversationId: number,
+    documentId?: number
+  ): Promise<ChatResponsePayload> {
+    const response = await api.post<ChatResponsePayload>(
+      `/conversations/${conversationId}/regenerate`,
+      { document_id: documentId || null }
+    );
+    return response.data;
+  },
+
   async clearAllConversations(): Promise<{ message: string; deleted_count: number }> {
     const response = await api.delete<{ message: string; deleted_count: number }>('/conversations');
     return response.data;

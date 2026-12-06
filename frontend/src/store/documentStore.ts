@@ -16,94 +16,115 @@ interface DocumentState {
   reindexDocument: (documentId: number) => Promise<boolean>;
 }
 
-export const useDocumentStore = create<DocumentState>((set, get) => ({
-  documents: [],
-  stats: null,
-  isLoading: false,
-  isUploading: false,
-  error: null,
+const POLL_INTERVAL_MS = 2500;
+const MAX_POLL_ATTEMPTS = 24; // up to ~60s for large PDFs
 
-  clearError: () => set({ error: null }),
+export const useDocumentStore = create<DocumentState>((set, get) => {
+  const pollProcessingDocument = (documentId: number, attempt = 0) => {
+    if (attempt >= MAX_POLL_ATTEMPTS) return;
 
-  fetchDocuments: async (search?: string) => {
-    set({ isLoading: true, error: null });
-    try {
-      const docs = await documentService.getDocuments(search);
-      set({ documents: docs, isLoading: false });
-    } catch (err: any) {
-      set({
-        error: err.response?.data?.detail || 'Failed to fetch documents',
-        isLoading: false,
-      });
-    }
-  },
+    setTimeout(async () => {
+      try {
+        const docs = await documentService.getDocuments();
+        const stats = await documentService.getStats();
+        set({ documents: docs, stats });
 
-  fetchStats: async () => {
-    try {
-      const stats = await documentService.getStats();
-      set({ stats });
-    } catch {
-      // ignore
-    }
-  },
-
-  uploadDocument: async (file: File) => {
-    set({ isUploading: true, error: null });
-    try {
-      const doc = await documentService.uploadDocument(file);
-      await get().fetchDocuments();
-      await get().fetchStats();
-      set({ isUploading: false, error: null });
-
-      // Automatically refresh document status after background indexing completes
-      if (doc.status === 'processing') {
-        setTimeout(async () => {
-          await get().fetchDocuments();
-          await get().fetchStats();
-        }, 2500);
+        const target = docs.find((d) => d.id === documentId);
+        if (target && target.status === 'processing') {
+          pollProcessingDocument(documentId, attempt + 1);
+        }
+      } catch {
+        // Stop polling silently on network/auth interruption
       }
+    }, POLL_INTERVAL_MS);
+  };
 
-      return doc;
-    } catch (err: any) {
-      const detail = err.response?.data?.detail;
-      let errorStr = 'Failed to upload document';
-      if (typeof detail === 'string') {
-        errorStr = detail;
-      } else if (Array.isArray(detail) && detail.length > 0 && detail[0].msg) {
-        errorStr = `${detail[0].msg} (${detail[0].loc?.join('.') || 'file'})`;
+  return {
+    documents: [],
+    stats: null,
+    isLoading: false,
+    isUploading: false,
+    error: null,
+
+    clearError: () => set({ error: null }),
+
+    fetchDocuments: async (search?: string) => {
+      set({ isLoading: true, error: null });
+      try {
+        const docs = await documentService.getDocuments(search);
+        set({ documents: docs, isLoading: false });
+      } catch (err: any) {
+        set({
+          error: err.response?.data?.detail || 'Failed to fetch documents',
+          isLoading: false,
+        });
       }
-      set({
-        error: errorStr,
-        isUploading: false,
-      });
-      return null;
-    }
-  },
+    },
 
-  deleteDocument: async (documentId: number) => {
-    try {
-      await documentService.deleteDocument(documentId);
-      set((state) => ({
-        documents: state.documents.filter((d) => d.id !== documentId),
-      }));
-      await get().fetchStats();
-      return true;
-    } catch (err: any) {
-      set({ error: err.response?.data?.detail || 'Failed to delete document' });
-      return false;
-    }
-  },
+    fetchStats: async () => {
+      try {
+        const stats = await documentService.getStats();
+        set({ stats });
+      } catch {
+        // ignore stats refresh error
+      }
+    },
 
-  reindexDocument: async (documentId: number) => {
-    try {
-      const updated = await documentService.reindexDocument(documentId);
-      set((state) => ({
-        documents: state.documents.map((d) => (d.id === documentId ? updated : d)),
-      }));
-      return true;
-    } catch (err: any) {
-      set({ error: err.response?.data?.detail || 'Failed to reindex document' });
-      return false;
-    }
-  },
-}));
+    uploadDocument: async (file: File) => {
+      set({ isUploading: true, error: null });
+      try {
+        const doc = await documentService.uploadDocument(file);
+        await get().fetchDocuments();
+        await get().fetchStats();
+        set({ isUploading: false, error: null });
+
+        if (doc.status === 'processing') {
+          pollProcessingDocument(doc.id);
+        }
+
+        return doc;
+      } catch (err: any) {
+        const detail = err.response?.data?.detail;
+        let errorStr = 'Failed to upload document';
+        if (typeof detail === 'string') {
+          errorStr = detail;
+        } else if (Array.isArray(detail) && detail.length > 0 && detail[0].msg) {
+          errorStr = `${detail[0].msg} (${detail[0].loc?.join('.') || 'file'})`;
+        }
+        set({
+          error: errorStr,
+          isUploading: false,
+        });
+        return null;
+      }
+    },
+
+    deleteDocument: async (documentId: number) => {
+      try {
+        await documentService.deleteDocument(documentId);
+        set((state) => ({
+          documents: state.documents.filter((d) => d.id !== documentId),
+        }));
+        await get().fetchStats();
+        return true;
+      } catch (err: any) {
+        set({ error: err.response?.data?.detail || 'Failed to delete document' });
+        return false;
+      }
+    },
+
+    reindexDocument: async (documentId: number) => {
+      try {
+        const updated = await documentService.reindexDocument(documentId);
+        set((state) => ({
+          documents: state.documents.map((d) => (d.id === documentId ? updated : d)),
+        }));
+        await get().fetchStats();
+        return true;
+      } catch (err: any) {
+        set({ error: err.response?.data?.detail || 'Failed to reindex document' });
+        return false;
+      }
+    },
+  };
+});

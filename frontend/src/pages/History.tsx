@@ -11,6 +11,8 @@ import {
   Clock,
   ArrowRight,
   MessageSquarePlus,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 
 export const History: React.FC = () => {
@@ -31,10 +33,11 @@ export const History: React.FC = () => {
   const [editTitle, setEditTitle] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isClearingAll, setIsClearingAll] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchConversations();
-  }, []);
+  }, [fetchConversations]);
 
   const filteredConversations = conversations.filter((c) =>
     (c.title || 'New Conversation').toLowerCase().includes(searchTerm.toLowerCase())
@@ -52,18 +55,18 @@ export const History: React.FC = () => {
     setEditingId(null);
   };
 
-  // ✅ Fixed: single bulk API call instead of N individual deletes
   const handleClearAll = async () => {
     setIsClearingAll(true);
+    setClearError(null);
     try {
       await chatService.clearAllConversations();
-      clearAllConversations(); // reset store state instantly
-    } catch (err) {
-      // fallback: even if API fails, clear local store so UI updates
       clearAllConversations();
+      setConfirmClearAll(false);
+    } catch (err: any) {
+      setClearError(err.response?.data?.detail || 'Failed to clear conversation history. Please try again.');
+      setConfirmClearAll(false);
     } finally {
       setIsClearingAll(false);
-      setConfirmClearAll(false);
     }
   };
 
@@ -104,6 +107,19 @@ export const History: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Error Alert */}
+      {clearError && (
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{clearError}</span>
+          </div>
+          <button onClick={() => setClearError(null)} className="p-1 hover:text-white" aria-label="Dismiss error">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Search Bar */}
       <div className="glass-panel p-4 rounded-2xl border border-white/10 flex items-center gap-3">
