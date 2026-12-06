@@ -1,9 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import 'highlight.js/styles/atom-one-dark.css';
 
+import { MarkdownRenderer } from '../components/common/MarkdownRenderer';
 import { useChatStore } from '../store/chatStore';
 import { useDocumentStore } from '../store/documentStore';
 import type { CitationSource } from '../types';
@@ -274,13 +272,8 @@ export const Chat: React.FC = () => {
                 {msg.role === 'user' ? (
                   <p className="whitespace-pre-wrap">{msg.content}</p>
                 ) : (
-                  <div className="prose prose-invert prose-sm max-w-none space-y-2">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      rehypePlugins={[rehypeHighlight]}
-                    >
-                      {msg.content}
-                    </ReactMarkdown>
+                  <div className="space-y-2">
+                    <MarkdownRenderer content={msg.content} />
 
                     {/* Citation Cards / Badges */}
                     {msg.sources && msg.sources.length > 0 && (

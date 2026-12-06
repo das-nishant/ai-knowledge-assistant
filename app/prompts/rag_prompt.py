@@ -15,7 +15,7 @@ Guidelines for your response:
 3. Structure & Clarity:
    - Provide thorough, well-organized explanations.
    - Use clean GitHub-style Markdown: clear headings (##, ###), bullet points, bold key terms, blockquotes, and tables where suitable.
-   - If mathematical formulas or code snippets are present, format them clearly in Markdown code blocks.
+   - Format mathematical formulas using standard LaTeX delimiters (`$...$` for inline math and `$$...$$` on its own lines for display equations), and format code snippets in fenced Markdown code blocks.
 4. Conversational Continuity:
    - Refer to previous conversation history to understand context, follow-up questions, pronouns, and references.
    - When asked for a summary, provide key takeaways, core concepts, and actionable insights.

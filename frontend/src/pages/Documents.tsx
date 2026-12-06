@@ -1,9 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 
+import { MarkdownRenderer } from '../components/common/MarkdownRenderer';
 import { useDocumentStore } from '../store/documentStore';
 import { useChatStore } from '../store/chatStore';
 import { documentService, DocumentSummary } from '../services/documents';
@@ -387,11 +385,7 @@ export const Documents: React.FC = () => {
                   <span>{summaryError}</span>
                 </div>
               ) : (
-                <div className="prose prose-invert prose-sm max-w-none text-slate-200">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-                    {summaryData?.summary || ''}
-                  </ReactMarkdown>
-                </div>
+                <MarkdownRenderer content={summaryData?.summary || ''} />
               )}
             </div>
 
