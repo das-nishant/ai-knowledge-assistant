@@ -11,6 +11,18 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname || '.', './src'),
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'katex', test: /node_modules[\\/]katex/ },
+            { name: 'highlight', test: /node_modules[\\/]highlight\.js/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

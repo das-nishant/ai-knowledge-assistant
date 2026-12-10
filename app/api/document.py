@@ -14,7 +14,7 @@ from app.core.config import (
 from app.core.database import get_db, SessionLocal
 from app.api.deps import get_current_user
 from app.models.user import User
-from app.rag.loader import load_pdf
+from app.rag.loader import load_pdf, extract_summary_sample
 from app.rag.vectorstore import create_vectorstore, delete_document_vectors
 from app.repositories.document_repository import (
     create_document,
@@ -191,13 +191,11 @@ def generate_document_summary(
         )
 
     try:
-        pdf_docs = load_pdf(doc.filepath)
-        sample_text = "\n\n".join(
-            d.page_content for d in pdf_docs[:6] if d.page_content and d.page_content.strip()
-        )[:8000]
+        sample_text, total_pages = extract_summary_sample(doc.filepath, max_pages=10, max_chars=7500)
     except Exception as e:
         print(f"Summary PDF read error for document {document_id}: {e}")
         sample_text = ""
+        total_pages = doc.page_count or 0
 
     if not sample_text:
         raise HTTPException(
@@ -205,20 +203,21 @@ def generate_document_summary(
             detail="Unable to extract readable text from this PDF document.",
         )
 
-    prompt = f"""You are an expert document analyst AI. Generate a comprehensive executive summary for the PDF document '{doc.filename}'.
+    prompt = f"""You are an expert document analyst AI. Generate a clear, accurate executive summary for the PDF document '{doc.filename}' ({total_pages} total pages), using the representative excerpts sampled across the beginning, middle, and end of the document.
 
-Document Text Content Sample:
+Document Excerpts:
 {sample_text}
 
-Provide a structured, beautifully formatted response using Markdown:
+Provide a structured, concise response using Markdown:
 ## 📌 Executive Summary
-(2-3 paragraphs detailing the core purpose, background, and conclusions)
+(2 clear, well-focused paragraphs summarizing the main subject, findings, and overall conclusions)
 
 ## 💡 Key Takeaways & Core Concepts
 - Bullet point 1
 - Bullet point 2
 - Bullet point 3
 - Bullet point 4
+- Bullet point 5
 
 ## ❓ Suggested Questions to Ask
 - Question 1
@@ -235,11 +234,24 @@ Provide a structured, beautifully formatted response using Markdown:
         res = llm.invoke(prompt)
         summary_text = res.content
     except Exception as e:
-        print(f"Summary LLM error for document {document_id}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to generate summary. Please try again later.",
-        )
+        err_str = str(e)
+        if "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str:
+            try:
+                compact_prompt = prompt.replace(sample_text, sample_text[:3500])
+                res = llm.invoke(compact_prompt)
+                summary_text = res.content
+            except Exception as retry_err:
+                print(f"Summary retry error for document {document_id}: {retry_err}")
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Summary request exceeded API rate limits. Please try again in a moment.",
+                )
+        else:
+            print(f"Summary LLM error for document {document_id}: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to generate summary. Please try again later.",
+            )
 
     return DocumentSummaryResponse(
         document_id=doc.id,

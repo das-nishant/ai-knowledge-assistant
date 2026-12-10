@@ -75,11 +75,11 @@ export const History: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-            <HistoryIcon className="w-6 h-6 text-cyan-400" />
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+            <HistoryIcon className="w-6 h-6 text-cyan-600 dark:text-cyan-400" />
             Conversation History
           </h1>
-          <p className="text-slate-400 text-sm mt-0.5">
+          <p className="text-slate-600 dark:text-slate-400 text-sm mt-0.5">
             Review past RAG interactions, export chats, or manage titles.
           </p>
         </div>
@@ -88,7 +88,7 @@ export const History: React.FC = () => {
           {conversations.length > 0 && (
             <button
               onClick={() => setConfirmClearAll(true)}
-              className="px-3.5 py-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 font-medium text-xs flex items-center gap-1.5 transition-all"
+              className="px-3.5 py-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/20 font-medium text-xs flex items-center gap-1.5 transition-all"
             >
               <Trash2 className="w-4 h-4" />
               <span>Clear History</span>
@@ -100,7 +100,7 @@ export const History: React.FC = () => {
               startNewChat();
               navigate('/chat');
             }}
-            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all glow-btn shrink-0"
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/25 transition-all glow-btn shrink-0"
           >
             <MessageSquarePlus className="w-4 h-4" />
             <span>New AI Conversation</span>
@@ -110,38 +110,38 @@ export const History: React.FC = () => {
 
       {/* Error Alert */}
       {clearError && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{clearError}</span>
           </div>
-          <button onClick={() => setClearError(null)} className="p-1 hover:text-white" aria-label="Dismiss error">
+          <button onClick={() => setClearError(null)} className="p-1 hover:text-slate-900 dark:hover:text-white" aria-label="Dismiss error">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {/* Search Bar */}
-      <div className="glass-panel p-4 rounded-2xl border border-white/10 flex items-center gap-3">
+      <div className="glass-panel p-4 rounded-2xl border border-slate-200 dark:border-white/10 flex items-center gap-3">
         <Search className="w-4 h-4 text-slate-400 shrink-0" />
         <input
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder="Search conversation history by title..."
-          className="w-full bg-transparent text-white placeholder-slate-500 text-sm focus:outline-none"
+          className="w-full bg-transparent text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 text-sm focus:outline-none"
         />
       </div>
 
       {/* Conversation List Grid */}
       {isLoadingConversations ? (
-        <div className="p-12 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-          <span className="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+        <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-sm flex items-center justify-center gap-2">
+          <span className="w-4 h-4 border-2 border-indigo-500 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
           Loading chat history...
         </div>
       ) : filteredConversations.length === 0 ? (
-        <div className="glass-panel p-12 rounded-2xl border border-white/10 text-center text-slate-400 space-y-3">
-          <MessageSquare className="w-10 h-10 mx-auto text-slate-600" />
+        <div className="glass-panel p-12 rounded-2xl border border-slate-200 dark:border-white/10 text-center text-slate-500 dark:text-slate-400 space-y-3">
+          <MessageSquare className="w-10 h-10 mx-auto text-slate-400 dark:text-slate-600" />
           <p className="text-sm">No conversation history found.</p>
           <p className="text-xs text-slate-500">Start a chat to save answers grounded in your documents.</p>
         </div>
@@ -150,12 +150,12 @@ export const History: React.FC = () => {
           {filteredConversations.map((conv) => (
             <div
               key={conv.id}
-              className="glass-panel p-5 rounded-2xl border border-white/10 hover:border-indigo-500/30 transition-all flex flex-col justify-between space-y-4 group relative"
+              className="glass-panel p-5 rounded-2xl border border-slate-200 dark:border-white/10 hover:border-indigo-300 dark:hover:border-indigo-500/30 transition-all flex flex-col justify-between space-y-4 group relative"
             >
               <div>
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-cyan-100 dark:bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 flex items-center justify-center shrink-0">
                       <MessageSquare className="w-4 h-4" />
                     </div>
 
@@ -167,10 +167,10 @@ export const History: React.FC = () => {
                         onBlur={() => handleSaveRename(conv.id)}
                         onKeyDown={(e) => e.key === 'Enter' && handleSaveRename(conv.id)}
                         autoFocus
-                        className="bg-slate-800 border border-indigo-500 text-white text-xs px-2 py-1 rounded w-full"
+                        className="bg-white dark:bg-slate-800 border border-indigo-500 text-slate-900 dark:text-white text-xs px-2 py-1 rounded w-full"
                       />
                     ) : (
-                      <h3 className="font-bold text-white text-sm truncate">
+                      <h3 className="font-bold text-slate-900 dark:text-white text-sm truncate">
                         {conv.title || 'New Conversation'}
                       </h3>
                     )}
@@ -183,26 +183,26 @@ export const History: React.FC = () => {
                         setEditTitle(conv.title || '');
                       }}
                       title="Rename"
-                      className="p-1 text-slate-400 hover:text-white"
+                      className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => deleteConversation(conv.id)}
                       title="Delete"
-                      className="p-1 text-slate-400 hover:text-red-400"
+                      className="p-1 text-slate-400 hover:text-red-500 dark:hover:text-red-400"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <p className="text-xs text-slate-400 line-clamp-2">
+                <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
                   {conv.last_message_preview || 'No messages in this chat.'}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-white/5 text-[11px] text-slate-500">
+              <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-white/5 text-[11px] text-slate-500">
                 <span className="flex items-center gap-1">
                   <Clock className="w-3 h-3" />
                   {new Date(conv.updated_at).toLocaleDateString()}
@@ -210,7 +210,7 @@ export const History: React.FC = () => {
 
                 <button
                   onClick={() => handleSelect(conv.id)}
-                  className="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1"
+                  className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 dark:hover:text-indigo-300 font-medium flex items-center gap-1"
                 >
                   Resume <ArrowRight className="w-3 h-3" />
                 </button>
@@ -222,17 +222,17 @@ export const History: React.FC = () => {
 
       {/* Clear All Confirmation Modal */}
       {confirmClearAll && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-md rounded-2xl p-6 border border-white/10 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-white">Clear All Chat History</h3>
-            <p className="text-xs text-slate-400">
+        <div className="fixed inset-0 z-50 bg-black/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel w-full max-w-md rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Clear All Chat History</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Are you sure you want to delete all saved conversations? This action cannot be undone.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 onClick={() => setConfirmClearAll(false)}
                 disabled={isClearingAll}
-                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700 disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
               >
                 Cancel
               </button>

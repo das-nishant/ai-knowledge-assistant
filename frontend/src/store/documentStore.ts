@@ -1,14 +1,17 @@
 import { create } from 'zustand';
 import type { Document, DocumentStats } from '../types';
 import { documentService } from '../services/documents';
+import { useChatStore } from './chatStore';
 
 interface DocumentState {
   documents: Document[];
   stats: DocumentStats | null;
+  hasLoaded: boolean;
   isLoading: boolean;
   isUploading: boolean;
   error: string | null;
   clearError: () => void;
+  reset: () => void;
   fetchDocuments: (search?: string) => Promise<void>;
   fetchStats: () => Promise<void>;
   uploadDocument: (file: File) => Promise<Document | null>;
@@ -42,17 +45,28 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
   return {
     documents: [],
     stats: null,
+    hasLoaded: false,
     isLoading: false,
     isUploading: false,
     error: null,
 
     clearError: () => set({ error: null }),
 
+    reset: () =>
+      set({
+        documents: [],
+        stats: null,
+        hasLoaded: false,
+        isLoading: false,
+        isUploading: false,
+        error: null,
+      }),
+
     fetchDocuments: async (search?: string) => {
       set({ isLoading: true, error: null });
       try {
         const docs = await documentService.getDocuments(search);
-        set({ documents: docs, isLoading: false });
+        set({ documents: docs, isLoading: false, hasLoaded: !search });
       } catch (err: any) {
         set({
           error: err.response?.data?.detail || 'Failed to fetch documents',
@@ -105,6 +119,9 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         set((state) => ({
           documents: state.documents.filter((d) => d.id !== documentId),
         }));
+        if (useChatStore.getState().selectedDocumentId === documentId) {
+          useChatStore.getState().setSelectedDocumentId(null);
+        }
         await get().fetchStats();
         return true;
       } catch (err: any) {

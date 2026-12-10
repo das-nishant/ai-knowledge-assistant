@@ -3,34 +3,20 @@ from langchain_core.output_parsers import StrOutputParser
 
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
-from app.rag.retriever import get_retriever
-
-
-llm = ChatGroq(
-    model=GROQ_MODEL,
-    api_key=GROQ_API_KEY,
-)
-
-parser = StrOutputParser()
+from app.rag.retriever import retrieve_documents
 
 
 def generate_rag_response(question: str):
+    docs = retrieve_documents(question)
+    context = "\n\n".join(doc.page_content for doc in docs)
 
-    # Step 1: Retrieve relevant documents
-    retriever = get_retriever()
-
-    docs = retriever.invoke(question)
-
-    # Step 2: Combine retrieved chunks
-    context = "\n\n".join(
-        doc.page_content for doc in docs
+    llm = ChatGroq(
+        model=GROQ_MODEL,
+        api_key=GROQ_API_KEY,
     )
+    chain = rag_prompt | llm | StrOutputParser()
 
-    # Step 3: Create the chain
-    chain = rag_prompt | llm | parser
-
-    # Step 4: Generate answer
-    response = chain.invoke(
+    return chain.invoke(
         {
             "history": [],
             "context": context,
@@ -38,13 +24,8 @@ def generate_rag_response(question: str):
         }
     )
 
-    return response
-
 
 if __name__ == "__main__":
-
     question = "What is Deep Learning?"
-
     answer = generate_rag_response(question)
-
     print(answer)

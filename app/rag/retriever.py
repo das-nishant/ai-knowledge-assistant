@@ -1,10 +1,33 @@
-"""Retriever utilities for the RAG pipeline."""
-from app.core.config import CHROMA_PERSIST_DIR
+"""Hybrid retriever utilities (semantic MMR + exact keyword lookup + RRF reranking)."""
+import re
+from langchain_core.documents import Document as LCDocument
 from app.rag.vectorstore import get_vectorstore
 
+_STOPWORDS = {
+    "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+    "about", "above", "after", "again", "against", "all", "also", "and",
+    "any", "are", "because", "been", "before", "being", "below", "between",
+    "both", "but", "can", "could", "did", "does", "doing", "down", "during",
+    "each", "explain", "few", "for", "from", "further", "give", "had", "has",
+    "have", "having", "here", "hers", "herself", "him", "himself", "his",
+    "into", "its", "itself", "just", "list", "main", "many", "more", "most",
+    "much", "must", "only", "other", "our", "ours", "out", "over", "own",
+    "page", "pages", "please", "same", "she", "should", "some", "such",
+    "summarize", "summary", "tell", "than", "that", "the", "their", "theirs",
+    "them", "themselves", "then", "there", "these", "they", "this", "those",
+    "through", "under", "until", "very", "was", "were", "what's", "with",
+    "would", "your", "yours", "document", "documents", "file", "files", "pdf",
+}
 
-def build_metadata_filter(user_id: int | None = None, document_id: int | None = None) -> dict:
+
+def build_metadata_filter(
+    user_id: int | None = None,
+    document_id: int | None = None,
+    page: int | None = None,
+) -> dict:
     conditions = []
+    if page is not None:
+        conditions.append({"page": int(page)})
     if user_id is not None:
         conditions.append({"user_id": int(user_id)})
     if document_id is not None:
@@ -28,7 +51,7 @@ def get_retriever(
 
     search_kwargs: dict = {"k": top_k}
     if search_type == "mmr":
-        search_kwargs["fetch_k"] = max(top_k * 3, 15)
+        search_kwargs["fetch_k"] = max(top_k * 3, 18)
         search_kwargs["lambda_mult"] = 0.7
 
     if filter_dict:
@@ -40,6 +63,107 @@ def get_retriever(
     )
 
 
+def extract_priority_keywords(query: str, max_terms: int = 3) -> list[str]:
+    """Extract high-signal technical terms, acronyms, numbers, or domain words for exact lookup."""
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,}", query)
+    scored: list[tuple[int, str]] = []
+    seen: set[str] = set()
+
+    for raw in tokens:
+        clean = raw.strip(".,;:!?()[]{}\"'")
+        lowered = clean.lower()
+        if len(clean) < 2 or lowered in _STOPWORDS or lowered in seen:
+            continue
+        seen.add(lowered)
+
+        # Boost acronyms, hyphenated/numeric terms (e.g., ResNet-50, F1-score, GPT-4), and longer words
+        score = 0
+        if any(c.isupper() for c in clean) and any(c.islower() or c.isdigit() or c == "-" for c in clean):
+            score += 4
+        elif clean.isupper() and len(clean) >= 2:
+            score += 4
+        if "-" in clean or any(c.isdigit() for c in clean):
+            score += 3
+        if len(clean) >= 6:
+            score += 2
+        else:
+            score += 1
+
+        scored.append((score, clean))
+
+    scored.sort(key=lambda item: (-item[0], -len(item[1])))
+    return [term for _, term in scored[:max_terms]]
+
+
+def _keyword_exact_search(
+    query: str,
+    user_id: int | None = None,
+    document_id: int | None = None,
+    limit_per_term: int = 3,
+) -> list[LCDocument]:
+    """Perform exact substring lookups in ChromaDB for high-signal query terms."""
+    keywords = extract_priority_keywords(query)
+    if not keywords:
+        return []
+
+    try:
+        vectorstore = get_vectorstore()
+        collection = getattr(vectorstore, "_collection", None)
+        if collection is None:
+            return []
+        where_filter = build_metadata_filter(user_id=user_id, document_id=document_id) or None
+
+        results: list[LCDocument] = []
+        seen_contents: set[str] = set()
+        for kw in keywords:
+            try:
+                res = collection.get(
+                    where=where_filter,
+                    where_document={"$contains": kw},
+                    limit=limit_per_term,
+                    include=["documents", "metadatas"],
+                )
+                docs = res.get("documents") or []
+                metas = res.get("metadatas") or []
+                for content, meta in zip(docs, metas):
+                    if content and content not in seen_contents:
+                        seen_contents.add(content)
+                        results.append(LCDocument(page_content=content, metadata=meta or {}))
+            except Exception:
+                continue
+        return results
+    except Exception:
+        return []
+
+
+def rerank_with_rrf(
+    ranked_lists: list[list[LCDocument]],
+    query: str,
+    top_k: int = 6,
+    rrf_k: int = 60,
+) -> list[LCDocument]:
+    """Fuse multiple retrieval lists using Reciprocal Rank Fusion + lexical term overlap."""
+    query_terms = {t.lower() for t in extract_priority_keywords(query, max_terms=6)}
+    scores: dict[str, float] = {}
+    doc_by_key: dict[str, LCDocument] = {}
+
+    for doc_list in ranked_lists:
+        for rank, doc in enumerate(doc_list):
+            key = f"{doc.metadata.get('filename', '')}:{doc.metadata.get('page', '')}:{doc.page_content[:160]}"
+            doc_by_key.setdefault(key, doc)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (rrf_k + rank + 1)
+
+    if query_terms:
+        for key, doc in doc_by_key.items():
+            lower_content = doc.page_content.lower()
+            hits = sum(1 for term in query_terms if term in lower_content)
+            if hits:
+                scores[key] += 0.005 * hits
+
+    sorted_keys = sorted(scores.keys(), key=lambda k: scores[k], reverse=True)
+    return [doc_by_key[k] for k in sorted_keys[:top_k]]
+
+
 def retrieve_documents(
     query: str,
     user_id: int | None = None,
@@ -47,26 +171,39 @@ def retrieve_documents(
     top_k: int = 6,
     search_type: str = "mmr",
 ) -> list:
-    """Execute retrieval with runtime fallback from MMR to similarity search."""
+    """Execute hybrid retrieval (semantic MMR + exact keyword lookup) fused with RRF."""
+    semantic_docs: list[LCDocument] = []
+    candidate_k = max(top_k * 2, 10)
+
     try:
         retriever = get_retriever(
             user_id=user_id,
             document_id=document_id,
-            top_k=top_k,
+            top_k=candidate_k,
             search_type=search_type,
         )
-        return retriever.invoke(query)
+        semantic_docs = retriever.invoke(query)
     except Exception:
         if search_type != "similarity":
             try:
                 fallback = get_retriever(
                     user_id=user_id,
                     document_id=document_id,
-                    top_k=top_k,
+                    top_k=candidate_k,
                     search_type="similarity",
                 )
-                return fallback.invoke(query)
+                semantic_docs = fallback.invoke(query)
             except Exception as fallback_err:
                 print(f"Retrieval notice: {fallback_err}")
-                return []
-        return []
+                semantic_docs = []
+
+    keyword_docs = _keyword_exact_search(
+        query=query,
+        user_id=user_id,
+        document_id=document_id,
+    )
+
+    if not keyword_docs:
+        return semantic_docs[:top_k]
+
+    return rerank_with_rrf([semantic_docs, keyword_docs], query=query, top_k=top_k)

@@ -245,14 +245,88 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(rename_res.status_code, 200)
         self.assertEqual(rename_res.json()["title"], "Renamed Chat")
 
+        # Another user cannot read, rename, regenerate, or delete Alice's conversation
+        bob_headers, _ = self._register_and_auth_headers(email="bob@example.com", name="Bob Dev")
+        self.assertEqual(self.client.get(f"/conversations/{conv_id}", headers=bob_headers).status_code, 404)
+        self.assertEqual(
+            self.client.patch(f"/conversations/{conv_id}", json={"title": "Hijacked"}, headers=bob_headers).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(f"/conversations/{conv_id}/regenerate", json={}, headers=bob_headers).status_code,
+            404,
+        )
+        self.assertEqual(self.client.delete(f"/conversations/{conv_id}", headers=bob_headers).status_code, 404)
+
         # Bulk delete clears all conversations
         del_all = self.client.delete("/conversations", headers=headers)
         self.assertEqual(del_all.status_code, 200)
         self.assertEqual(del_all.json()["deleted_count"], 1)
         self.assertEqual(self.client.get("/conversations", headers=headers).json(), [])
 
+    def test_document_tenant_isolation(self):
+        alice_headers, _ = self._register_and_auth_headers(email="a@example.com", name="Alice")
+        bob_headers, _ = self._register_and_auth_headers(email="b@example.com", name="Bob")
+
+        fake_pages = [LCDocument(page_content="Private data.", metadata={"page": 0})]
+        with patch("app.api.document.load_pdf", return_value=fake_pages), \
+             patch("app.api.document.create_vectorstore"):
+            up_res = self.client.post(
+                "/documents/upload",
+                files={"file": ("secret.pdf", b"%PDF-1.4 secret", "application/pdf")},
+                headers=alice_headers,
+            )
+        doc_id = up_res.json()["id"]
+
+        self.assertEqual(self.client.get("/documents", headers=bob_headers).json(), [])
+        self.assertEqual(self.client.post(f"/documents/{doc_id}/summary", headers=bob_headers).status_code, 404)
+        self.assertEqual(self.client.delete(f"/documents/{doc_id}", headers=bob_headers).status_code, 404)
+
+    def test_document_summary_uses_sampled_text_and_rate_limit_fallback(self):
+        headers, _ = self._register_and_auth_headers(email="sum@example.com", name="Sum User")
+        fake_pages = [LCDocument(page_content="Intro content", metadata={"page": 0})]
+        with patch("app.api.document.load_pdf", return_value=fake_pages), \
+             patch("app.api.document.create_vectorstore"):
+            up_res = self.client.post(
+                "/documents/upload",
+                files={"file": ("report.pdf", b"%PDF-1.4 report", "application/pdf")},
+                headers=headers,
+            )
+        doc_id = up_res.json()["id"]
+
+        fake_llm = MagicMock()
+        fake_llm.invoke.side_effect = [
+            RuntimeError("413 rate_limit_exceeded TPM"),
+            MagicMock(content="## 📌 Executive Summary\nCompact summary ok."),
+        ]
+
+        with patch("app.api.document.extract_summary_sample", return_value=("Page 1...\n\nPage 50...", 50)), \
+             patch("app.api.document.ChatGroq", return_value=fake_llm):
+            sum_res = self.client.post(f"/documents/{doc_id}/summary", headers=headers)
+
+        self.assertEqual(sum_res.status_code, 200, sum_res.text)
+        self.assertIn("Compact summary ok.", sum_res.json()["summary"])
+        self.assertEqual(fake_llm.invoke.call_count, 2)
+
 
 class RagHelperTests(unittest.TestCase):
+    def test_extract_summary_sample_distributes_across_large_pdf(self):
+        from app.rag.loader import extract_summary_sample
+
+        fake_pages = [MagicMock() for _ in range(100)]
+        for idx, p in enumerate(fake_pages):
+            p.extract_text.return_value = f"Section content for page {idx + 1}"
+
+        fake_reader = MagicMock()
+        fake_reader.pages = fake_pages
+
+        with patch("app.rag.loader.PdfReader", return_value=fake_reader):
+            sample, total = extract_summary_sample("dummy.pdf", max_pages=5, max_chars=5000)
+
+        self.assertEqual(total, 100)
+        self.assertIn("[Page 1 of 100]", sample)
+        self.assertIn("[Page 100 of 100]", sample)
+        self.assertEqual(sum(1 for p in fake_pages if p.extract_text.called), 5)
     def test_clean_text_fixes_hyphenation_and_whitespace(self):
         raw = "Neural net-\nworks   use\t\tlayers.\n\n\n\nNext section."
         self.assertEqual(clean_text(raw), "Neural networks use layers.\n\nNext section.")
@@ -261,6 +335,40 @@ class RagHelperTests(unittest.TestCase):
         self.assertEqual(chat_service.extract_target_page("Summarize page 12"), 12)
         self.assertEqual(chat_service.extract_target_page("Check p. 5"), 5)
         self.assertIsNone(chat_service.extract_target_page("No page mentioned"))
+        self.assertEqual(chat_service.extract_target_pages("Explain pages 10-12"), [10, 11, 12])
+
+    def test_hybrid_rrf_and_priority_keywords(self):
+        keywords = retriever.extract_priority_keywords("How does ResNet-50 handle vanishing gradients?")
+        self.assertIn("ResNet-50", keywords)
+
+        d1 = LCDocument(page_content="General neural networks overview", metadata={"filename": "a.pdf", "page": 1})
+        d2 = LCDocument(page_content="ResNet-50 uses residual skip connections", metadata={"filename": "a.pdf", "page": 4})
+        fused = retriever.rerank_with_rrf([[d1, d2], [d2]], query="ResNet-50 skip connections", top_k=2)
+        self.assertEqual(fused[0].metadata["page"], 4)
+
+    def test_plan_search_queries_expands_comparison(self):
+        fake_llm = MagicMock()
+        fake_llm.invoke.return_value = MagicMock(content="ResNet-50 architecture\nVGG-16 architecture")
+
+        with patch("app.services.chat_service.get_llm", return_value=fake_llm):
+            queries = chat_service.plan_search_queries("Compare ResNet-50 vs VGG-16 architectures", [])
+
+        self.assertGreaterEqual(len(queries), 2)
+        self.assertIn("ResNet-50 architecture", queries)
+
+    def test_reformulate_query_handles_followup_phrases(self):
+        from langchain_core.messages import HumanMessage, AIMessage
+        history = [HumanMessage(content="Explain perceptrons"), AIMessage(content="A perceptron is a linear classifier.")]
+        fake_llm = MagicMock()
+        fake_llm.invoke.return_value = MagicMock(content="What about perceptron training weights in detail?")
+
+        with patch("app.services.chat_service.get_llm", return_value=fake_llm):
+            out = chat_service.reformulate_query(
+                "What about the weight update formula used during training sessions?",
+                history,
+            )
+        self.assertIn("perceptron", out.lower())
+        fake_llm.invoke.assert_called_once()
 
     def test_retrieve_documents_mmr_runtime_fallback(self):
         mmr_retriever = MagicMock()

@@ -7,7 +7,7 @@ from langchain_core.output_parsers import StrOutputParser
 
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
-from app.rag.retriever import retrieve_documents
+from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter
 from app.rag.vectorstore import get_vectorstore
 
 from app.repositories.conversation_repository import (
@@ -60,15 +60,48 @@ def generate_title(first_message: str) -> str:
         return first_message[:30] + "..." if len(first_message) > 30 else first_message
 
 
+def extract_target_pages(query: str, max_pages: int = 4) -> list[int]:
+    """Extract single page numbers or short page ranges (e.g. 'page 5', 'pages 10-12', 'pages 3 to 5')."""
+    pages: list[int] = []
+
+    # Check page ranges like "pages 10-12" or "pages 10 to 12"
+    for start_s, end_s in re.findall(r'\bpages?\s*(\d+)\s*(?:-|to|through)\s*(\d+)\b', query, re.IGNORECASE):
+        start, end = int(start_s), int(end_s)
+        if 1 <= start <= end:
+            for p in range(start, min(end, start + max_pages - 1) + 1):
+                if p not in pages:
+                    pages.append(p)
+
+    # Check individual page mentions like "page 12", "p. 5", "page number 50"
+    for p_s in re.findall(r'\b(?:page|p\.?)\s*(?:number\s*)?(\d+)\b', query, re.IGNORECASE):
+        p = int(p_s)
+        if p >= 1 and p not in pages:
+            pages.append(p)
+        if len(pages) >= max_pages:
+            break
+
+    return pages[:max_pages]
+
+
 def extract_target_page(query: str) -> int | None:
-    """Extract page number from queries like 'page 1', 'page 12', 'p. 5', 'page number 50'."""
-    match = re.search(r'\b(?:page|p\.?)\s*(?:number\s*)?(\d+)\b', query, re.IGNORECASE)
-    if match:
-        try:
-            return int(match.group(1))
-        except (ValueError, TypeError):
-            return None
-    return None
+    """Extract the primary page number from queries like 'page 1', 'p. 5', 'page number 50'."""
+    pages = extract_target_pages(query, max_pages=1)
+    return pages[0] if pages else None
+
+
+def _is_overview_query(query: str) -> bool:
+    lowered = query.lower()
+    overview_markers = (
+        "summarize", "summary", "overview", "what is this document about",
+        "what is the pdf about", "main topics", "key takeaways", "table of contents",
+    )
+    return any(marker in lowered for marker in overview_markers)
+
+
+def _is_comparative_or_multipart(query: str) -> bool:
+    lowered = query.lower()
+    markers = ("compare", "difference between", "differences between", " vs ", "versus", "contrast")
+    return any(m in lowered for m in markers)
 
 
 def reformulate_query(message: str, history: list) -> str:
@@ -79,12 +112,18 @@ def reformulate_query(message: str, history: list) -> str:
     if not history:
         return message
 
-    pronoun_indicators = {
+    pronoun_words = {
         "it", "this", "that", "these", "those", "they", "them", "its", "their",
-        "why", "how", "what about", "more", "explain", "detail", "tell me more",
+        "why", "how", "more", "explain", "detail",
     }
-    words = set(re.findall(r'\b\w+\b', message.lower()))
-    has_pronoun_or_short = len(message.split()) < 8 or bool(words & pronoun_indicators)
+    follow_up_phrases = ("what about", "tell me more", "go on", "elaborate on")
+    lowered = message.lower()
+    words = set(re.findall(r'\b\w+\b', lowered))
+    has_pronoun_or_short = (
+        len(message.split()) < 8
+        or bool(words & pronoun_words)
+        or any(phrase in lowered for phrase in follow_up_phrases)
+    )
 
     if not has_pronoun_or_short:
         return message
@@ -108,6 +147,31 @@ def reformulate_query(message: str, history: list) -> str:
         return message
 
 
+def plan_search_queries(message: str, history: list) -> list[str]:
+    """Generate 1-3 focused retrieval queries (including sub-queries for comparisons)."""
+    primary = reformulate_query(message, history)
+    queries = [primary]
+
+    if _is_comparative_or_multipart(primary):
+        try:
+            prompt = (
+                "Break this comparison or multi-part question into 2 short, distinct search queries "
+                "(one per line, no numbering or bullets) to retrieve relevant document sections:\n\n"
+                f"Question: {primary}"
+            )
+            res = get_llm().invoke(prompt)
+            for line in res.content.splitlines():
+                cleaned = line.strip().lstrip("-*0123456789. ").strip('"').strip("'")
+                if len(cleaned) > 4 and cleaned not in queries:
+                    queries.append(cleaned)
+                if len(queries) >= 3:
+                    break
+        except Exception:
+            pass
+
+    return queries
+
+
 def _build_history(previous_messages: list) -> list:
     recent_messages = previous_messages[-MAX_HISTORY_MESSAGES:] if previous_messages else []
     history = []
@@ -119,6 +183,33 @@ def _build_history(previous_messages: list) -> list:
     return history
 
 
+def _fetch_page_docs(
+    query: str,
+    pages: list[int],
+    user_id: int | None = None,
+    document_id: int | None = None,
+    k_per_page: int = 3,
+) -> list:
+    if not pages:
+        return []
+    try:
+        vectorstore = get_vectorstore()
+        collected = []
+        for page_num in pages:
+            filter_dict = build_metadata_filter(
+                user_id=user_id,
+                document_id=document_id,
+                page=page_num,
+            )
+            collected.extend(
+                vectorstore.similarity_search(query=query, k=k_per_page, filter=filter_dict)
+            )
+        return collected
+    except Exception as e:
+        print(f"Page-specific search notice: {e}")
+        return []
+
+
 def _run_rag_pipeline(
     message: str,
     history: list,
@@ -126,52 +217,62 @@ def _run_rag_pipeline(
     document_id: int | None = None,
 ) -> tuple[str, list[dict]]:
     """Retrieve context chunks, enforce token safety budget, and invoke the RAG LLM chain."""
-    search_query = reformulate_query(message, history)
+    search_queries = plan_search_queries(message, history)
+    primary_query = search_queries[0]
 
-    docs = retrieve_documents(
-        query=search_query,
-        user_id=user_id,
-        document_id=document_id,
-        top_k=6,
-        search_type="mmr",
+    ranked_lists = [
+        retrieve_documents(
+            query=q,
+            user_id=user_id,
+            document_id=document_id,
+            top_k=6,
+            search_type="mmr",
+        )
+        for q in search_queries
+    ]
+    docs = (
+        ranked_lists[0]
+        if len(ranked_lists) == 1
+        else rerank_with_rrf(ranked_lists, query=primary_query, top_k=6)
     )
 
-    target_page = extract_target_page(message) or extract_target_page(search_query)
-    if target_page is not None:
-        try:
-            vectorstore = get_vectorstore()
-            page_filter_conditions = [{"page": target_page}]
-            if user_id is not None:
-                page_filter_conditions.append({"user_id": int(user_id)})
-            if document_id is not None:
-                page_filter_conditions.append({"document_id": int(document_id)})
+    # Smart page / page-range extraction & broad overview intro boosting
+    target_pages = extract_target_pages(message) or extract_target_pages(primary_query)
+    if not target_pages and _is_overview_query(primary_query):
+        target_pages = [1, 2]
 
-            filter_dict = (
-                page_filter_conditions[0]
-                if len(page_filter_conditions) == 1
-                else {"$and": page_filter_conditions}
-            )
-
-            page_specific_docs = vectorstore.similarity_search(
-                query=message,
-                k=4,
-                filter=filter_dict,
-            )
-
-            existing_contents = {d.page_content for d in docs}
-            extra_docs = [pd for pd in page_specific_docs if pd.page_content not in existing_contents]
+    if target_pages:
+        page_specific_docs = _fetch_page_docs(
+            query=message,
+            pages=target_pages,
+            user_id=user_id,
+            document_id=document_id,
+            k_per_page=3 if len(target_pages) > 1 else 4,
+        )
+        if page_specific_docs:
+            existing_keys = {
+                (d.metadata.get("filename"), d.metadata.get("page"), d.page_content[:160])
+                for d in docs
+            }
+            extra_docs = [
+                pd for pd in page_specific_docs
+                if (pd.metadata.get("filename"), pd.metadata.get("page"), pd.page_content[:160]) not in existing_keys
+            ]
             docs = extra_docs + docs
-        except Exception as e:
-            print(f"Page-specific search notice: {e}")
 
     sources: list[dict] = []
     context_parts: list[str] = []
+    seen_context_keys: set[tuple] = set()
     total_chars = 0
 
     for doc in docs:
         filename = doc.metadata.get("filename", "Document")
         page = doc.metadata.get("page", None)
         chunk_text = doc.page_content
+        dedup_key = (filename, page, chunk_text[:160])
+        if dedup_key in seen_context_keys:
+            continue
+        seen_context_keys.add(dedup_key)
 
         source_obj = {
             "filename": filename,

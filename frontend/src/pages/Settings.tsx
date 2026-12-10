@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useChatStore } from '../store/chatStore';
+import { useThemeStore } from '../store/themeStore';
 import {
   Settings as SettingsIcon,
   User as UserIcon,
@@ -11,6 +12,9 @@ import {
   EyeOff,
   CheckCircle2,
   XCircle,
+  Sun,
+  Moon,
+  Palette,
 } from 'lucide-react';
 import { authService } from '../services/auth';
 import { chatService } from '../services/chat';
@@ -18,6 +22,7 @@ import { chatService } from '../services/chat';
 export const Settings: React.FC = () => {
   const { user, logout, updateUser } = useAuthStore();
   const { clearAllConversations } = useChatStore();
+  const { theme, setTheme } = useThemeStore();
 
   const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
@@ -135,15 +140,15 @@ export const Settings: React.FC = () => {
 
   // ── Shared input style ────────────────────────────────────
   const inputCls =
-    'w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500/60 focus:ring-1 focus:ring-indigo-500/40 transition-all';
+    'w-full bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500/60 focus:ring-1 focus:ring-indigo-500/40 transition-all';
 
   const StatusLine = ({ status, msg }: { status: string; msg: string }) =>
     status === 'ok' ? (
-      <p className="text-xs text-emerald-400 flex items-center gap-1 mt-1">
+      <p className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-1">
         <CheckCircle2 className="w-3.5 h-3.5" /> {msg}
       </p>
     ) : status === 'err' ? (
-      <p className="text-xs text-red-400 flex items-center gap-1 mt-1">
+      <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1 mt-1">
         <XCircle className="w-3.5 h-3.5" /> {msg}
       </p>
     ) : null;
@@ -152,51 +157,90 @@ export const Settings: React.FC = () => {
     <div className="max-w-2xl mx-auto space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-          <SettingsIcon className="w-6 h-6 text-purple-400" />
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+          <SettingsIcon className="w-6 h-6 text-purple-600 dark:text-purple-400" />
           Settings
         </h1>
-        <p className="text-slate-400 text-sm mt-0.5">Manage your account and preferences.</p>
+        <p className="text-slate-600 dark:text-slate-400 text-sm mt-0.5">Manage your account and preferences.</p>
       </div>
 
       {/* ── User Profile Card ──────────────────────────────── */}
-      <div className="glass-panel p-6 rounded-2xl border border-white/10 space-y-4">
+      <div className="glass-panel p-6 rounded-2xl border border-slate-200 dark:border-white/10 space-y-4">
         <div className="flex items-center gap-4">
           <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white text-xl font-bold shadow-lg shadow-indigo-500/20">
             {user?.name ? user.name.charAt(0).toUpperCase() : <UserIcon className="w-6 h-6" />}
           </div>
           <div>
-            <h3 className="text-lg font-bold text-white">{user?.name}</h3>
-            <p className="text-xs text-slate-400">{user?.email}</p>
-            <span className="inline-block mt-1 text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">{user?.name}</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
+            <span className="inline-block mt-1 text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
               Active Member
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/10 text-xs">
+        <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-200 dark:border-white/10 text-xs">
           <div>
             <p className="text-slate-500 uppercase font-semibold">User ID</p>
-            <p className="text-slate-200 font-mono mt-0.5">{user?.id}</p>
+            <p className="text-slate-800 dark:text-slate-200 font-mono mt-0.5">{user?.id}</p>
           </div>
           <div>
             <p className="text-slate-500 uppercase font-semibold">Member Since</p>
-            <p className="text-slate-200 mt-0.5">
+            <p className="text-slate-800 dark:text-slate-200 mt-0.5">
               {user?.created_at ? new Date(user.created_at).toLocaleDateString() : 'Today'}
             </p>
           </div>
         </div>
       </div>
 
+      {/* ── Appearance ─────────────────────────────────────── */}
+      <div className="glass-panel p-6 rounded-2xl border border-slate-200 dark:border-white/10 space-y-4">
+        <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+          <Palette className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+          Appearance
+        </h3>
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          Choose your preferred interface theme. Your choice is saved automatically.
+        </p>
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => setTheme('light')}
+            className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+              theme === 'light'
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-600/20'
+                : 'bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10'
+            }`}
+          >
+            <Sun className="w-4 h-4" />
+            <span>Light Mode</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme('dark')}
+            className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+              theme === 'dark'
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-600/20'
+                : 'bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10'
+            }`}
+          >
+            <Moon className="w-4 h-4" />
+            <span>Dark Mode</span>
+          </button>
+        </div>
+      </div>
+
       {/* ── Edit Profile ──────────────────────────────────── */}
-      <div className="glass-panel p-6 rounded-2xl border border-white/10 space-y-4">
-        <h3 className="font-bold text-white text-base flex items-center gap-2">
-          <UserIcon className="w-4 h-4 text-indigo-400" />
+      <div className="glass-panel p-6 rounded-2xl border border-slate-200 dark:border-white/10 space-y-4">
+        <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+          <UserIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Edit Profile
         </h3>
 
         <div className="space-y-3">
-          <label className="block text-xs text-slate-400 font-medium">Display Name</label>
+          <label className="block text-xs text-slate-600 dark:text-slate-400 font-medium">Display Name</label>
           <input
             type="text"
             value={name}
@@ -216,16 +260,16 @@ export const Settings: React.FC = () => {
       </div>
 
       {/* ── Change Password ───────────────────────────────── */}
-      <div className="glass-panel p-6 rounded-2xl border border-white/10 space-y-4">
-        <h3 className="font-bold text-white text-base flex items-center gap-2">
-          <Lock className="w-4 h-4 text-cyan-400" />
+      <div className="glass-panel p-6 rounded-2xl border border-slate-200 dark:border-white/10 space-y-4">
+        <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+          <Lock className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
           Change Password
         </h3>
 
         <div className="space-y-3">
           {/* Current Password */}
           <div>
-            <label className="block text-xs text-slate-400 font-medium mb-1">Current Password</label>
+            <label className="block text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">Current Password</label>
             <div className="relative">
               <input
                 type={showCurrentPw ? 'text' : 'password'}
@@ -237,7 +281,7 @@ export const Settings: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowCurrentPw((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition-colors"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 aria-label={showCurrentPw ? 'Hide current password' : 'Show current password'}
               >
                 {showCurrentPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -247,7 +291,7 @@ export const Settings: React.FC = () => {
 
           {/* New Password */}
           <div>
-            <label className="block text-xs text-slate-400 font-medium mb-1">New Password</label>
+            <label className="block text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">New Password</label>
             <div className="relative">
               <input
                 type={showNewPw ? 'text' : 'password'}
@@ -259,7 +303,7 @@ export const Settings: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowNewPw((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition-colors"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 aria-label={showNewPw ? 'Hide new password' : 'Show new password'}
               >
                 {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -269,7 +313,7 @@ export const Settings: React.FC = () => {
 
           {/* Confirm Password */}
           <div>
-            <label className="block text-xs text-slate-400 font-medium mb-1">Confirm New Password</label>
+            <label className="block text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">Confirm New Password</label>
             <div className="relative">
               <input
                 type={showConfirmPw ? 'text' : 'password'}
@@ -281,7 +325,7 @@ export const Settings: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowConfirmPw((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition-colors"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 aria-label={showConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
               >
                 {showConfirmPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -303,18 +347,18 @@ export const Settings: React.FC = () => {
 
       {/* ── Danger Zone ───────────────────────────────────── */}
       <div className="glass-panel p-6 rounded-2xl border border-red-500/20 space-y-4">
-        <h3 className="font-bold text-red-400 text-base flex items-center gap-2">
+        <h3 className="font-bold text-red-600 dark:text-red-400 text-base flex items-center gap-2">
           <AlertTriangle className="w-4 h-4" />
           Danger Zone
         </h3>
 
         <div className="space-y-2">
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Permanently delete all your chat history. This action cannot be undone.
           </p>
 
           {confirmClear && (
-            <p className="text-xs text-amber-400 font-medium">
+            <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">
               Are you sure? Click again to confirm and clear everything.
             </p>
           )}
@@ -327,7 +371,7 @@ export const Settings: React.FC = () => {
             className={`px-5 py-2 rounded-xl text-xs font-semibold transition-all border ${
               confirmClear
                 ? 'bg-red-600 hover:bg-red-500 text-white border-red-500'
-                : 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border-red-500/20'
+                : 'bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/20'
             } disabled:opacity-40 disabled:cursor-not-allowed`}
           >
             {clearStatus === 'clearing'
@@ -340,7 +384,7 @@ export const Settings: React.FC = () => {
           {confirmClear && (
             <button
               onClick={() => setConfirmClear(false)}
-              className="ml-3 text-xs text-slate-400 hover:text-slate-200 underline underline-offset-2 transition-colors"
+              className="ml-3 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline underline-offset-2 transition-colors"
             >
               Cancel
             </button>
@@ -352,7 +396,7 @@ export const Settings: React.FC = () => {
       <div className="pt-1">
         <button
           onClick={logout}
-          className="px-6 py-3 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 font-medium text-xs flex items-center gap-2 transition-all"
+          className="px-6 py-3 rounded-xl bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10 font-medium text-xs flex items-center gap-2 transition-all"
         >
           <LogOut className="w-4 h-4" />
           Sign Out of Account

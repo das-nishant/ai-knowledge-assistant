@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { User } from '../types';
 import { authService } from '../services/auth';
+import { useChatStore } from './chatStore';
+import { useDocumentStore } from './documentStore';
 
 interface AuthState {
   user: User | null;
@@ -24,6 +26,14 @@ const parseStoredUser = (): User | null => {
   }
 };
 
+const clearSessionCaches = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  useChatStore.getState().clearAllConversations();
+  useChatStore.getState().setSelectedDocumentId(null);
+  useDocumentStore.getState().reset();
+};
+
 const savedToken = localStorage.getItem('token');
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -44,8 +54,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    clearSessionCaches();
     set({ token: null, user: null, isAuthenticated: false });
   },
 
@@ -61,8 +70,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       localStorage.setItem('user', JSON.stringify(user));
       set({ user, isAuthenticated: true, isLoading: false });
     } catch {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      clearSessionCaches();
       set({ token: null, user: null, isAuthenticated: false, isLoading: false });
     }
   },

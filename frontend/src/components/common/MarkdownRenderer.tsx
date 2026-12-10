@@ -46,10 +46,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
   const normalizedContent = normalizeMathDelimiters(content);
 
   return (
-    <div className="markdown-body max-w-none space-y-2 text-slate-200 leading-relaxed">
+    <div className="markdown-body max-w-none space-y-2 leading-relaxed">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeHighlight]}
+        rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }], rehypeHighlight]}
       >
         {normalizedContent}
       </ReactMarkdown>

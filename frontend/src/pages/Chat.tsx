@@ -39,7 +39,7 @@ export const Chat: React.FC = () => {
     renameConversation,
   } = useChatStore();
 
-  const { documents, fetchDocuments } = useDocumentStore();
+  const { documents, hasLoaded: hasLoadedDocuments, fetchDocuments } = useDocumentStore();
 
   const [inputPrompt, setInputPrompt] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -53,6 +53,16 @@ export const Chat: React.FC = () => {
   useEffect(() => {
     fetchDocuments();
   }, [fetchDocuments]);
+
+  useEffect(() => {
+    if (
+      hasLoadedDocuments &&
+      selectedDocumentId !== null &&
+      !documents.some((doc) => doc.id === selectedDocumentId)
+    ) {
+      setSelectedDocumentId(null);
+    }
+  }, [documents, hasLoadedDocuments, selectedDocumentId, setSelectedDocumentId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -120,11 +130,11 @@ export const Chat: React.FC = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-6.5rem)] flex flex-col glass-panel rounded-2xl border border-white/10 overflow-hidden relative">
+    <div className="h-[calc(100vh-6.5rem)] flex flex-col glass-panel rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden relative">
       {/* Header Bar */}
-      <div className="px-6 py-3.5 border-b border-white/10 bg-slate-900/80 flex items-center justify-between gap-4 shrink-0">
+      <div className="px-6 py-3.5 border-b border-slate-200 dark:border-white/10 bg-white/85 dark:bg-slate-900/80 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-indigo-600/30 border border-indigo-400/30 flex items-center justify-center text-indigo-400 shrink-0">
+          <div className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-600/30 border border-indigo-200 dark:border-indigo-400/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
             <Sparkles className="w-4 h-4" />
           </div>
 
@@ -134,7 +144,7 @@ export const Chat: React.FC = () => {
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                className="bg-slate-800 border border-indigo-500/50 text-white text-xs px-2 py-1 rounded focus:outline-none"
+                className="bg-white dark:bg-slate-800 border border-indigo-400 dark:border-indigo-500/50 text-slate-900 dark:text-white text-xs px-2 py-1 rounded focus:outline-none"
               />
               <button
                 onClick={handleSaveTitle}
@@ -144,14 +154,14 @@ export const Chat: React.FC = () => {
               </button>
               <button
                 onClick={() => setIsRenaming(false)}
-                className="text-xs text-slate-400 hover:text-white"
+                className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 Cancel
               </button>
             </div>
           ) : (
             <div className="flex items-center gap-2 truncate">
-              <h2 className="font-bold text-white text-sm truncate">
+              <h2 className="font-bold text-slate-900 dark:text-white text-sm truncate">
                 {currentTitle || 'New Conversation'}
               </h2>
               {currentConversationId && (
@@ -160,7 +170,7 @@ export const Chat: React.FC = () => {
                     setNewTitle(currentTitle || '');
                     setIsRenaming(true);
                   }}
-                  className="text-slate-500 hover:text-slate-300 p-1"
+                  className="text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 p-1"
                   title="Rename Title"
                 >
                   <Edit2 className="w-3 h-3" />
@@ -172,21 +182,21 @@ export const Chat: React.FC = () => {
 
         <div className="flex items-center gap-3">
           {/* Document Scope Filter Dropdown */}
-          <div className="relative flex items-center gap-1.5 bg-slate-800/80 border border-white/10 px-3 py-1.5 rounded-xl text-xs text-slate-300">
-            <Layers className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="hidden sm:inline text-slate-400">Context:</span>
+          <div className="relative flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 px-3 py-1.5 rounded-xl text-xs text-slate-600 dark:text-slate-300">
+            <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span className="hidden sm:inline text-slate-500 dark:text-slate-400">Context:</span>
             <select
               value={selectedDocumentId || ''}
               onChange={(e) =>
                 setSelectedDocumentId(e.target.value ? Number(e.target.value) : null)
               }
-              className="bg-transparent text-white font-medium text-xs focus:outline-none cursor-pointer pr-1"
+              className="bg-transparent text-slate-900 dark:text-white font-medium text-xs focus:outline-none cursor-pointer pr-1"
             >
-              <option value="" className="bg-slate-900 text-white">
+              <option value="" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                 All Knowledge Base PDFs
               </option>
               {documents.map((doc) => (
-                <option key={doc.id} value={doc.id} className="bg-slate-900 text-white">
+                <option key={doc.id} value={doc.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                   📄 {doc.filename}
                 </option>
               ))}
@@ -196,7 +206,7 @@ export const Chat: React.FC = () => {
           {messages.length > 0 && (
             <button
               onClick={exportChatToMarkdown}
-              className="p-2 text-slate-400 hover:text-white hover:bg-white/5 rounded-xl transition-colors flex items-center gap-1 text-xs"
+              className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 rounded-xl transition-colors flex items-center gap-1 text-xs"
               title="Export Conversation to Markdown (.md)"
             >
               <Download className="w-4 h-4" />
@@ -206,7 +216,7 @@ export const Chat: React.FC = () => {
 
           <button
             onClick={startNewChat}
-            className="p-2 text-slate-400 hover:text-white hover:bg-white/5 rounded-xl transition-colors"
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 rounded-xl transition-colors"
             title="Start New Chat"
           >
             <Plus className="w-4 h-4" />
@@ -218,12 +228,12 @@ export const Chat: React.FC = () => {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto p-6 space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-600/20 border border-indigo-400/30 flex items-center justify-center text-indigo-400 shadow-xl shadow-indigo-500/20">
+            <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-600/20 border border-indigo-200 dark:border-indigo-400/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shadow-xl shadow-indigo-500/15">
               <Bot className="w-8 h-8" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-white">Grounded AI Knowledge Assistant</h3>
-              <p className="text-xs text-slate-400 mt-1">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Grounded AI Knowledge Assistant</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 Ask any question based on your uploaded PDFs. Responses are retrieved directly from ChromaDB vector search with exact source page citations.
               </p>
             </div>
@@ -239,10 +249,10 @@ export const Chat: React.FC = () => {
                   onClick={() => {
                     setInputPrompt(suggestion);
                   }}
-                  className="p-3 text-left rounded-xl bg-white/5 border border-white/5 hover:border-indigo-500/40 hover:bg-white/10 transition-all text-xs text-slate-300 flex items-center justify-between group"
+                  className="p-3 text-left rounded-xl bg-white/90 dark:bg-white/5 border border-slate-200 dark:border-white/5 hover:border-indigo-400 dark:hover:border-indigo-500/40 hover:bg-indigo-50/50 dark:hover:bg-white/10 transition-all text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between group"
                 >
                   <span>"{suggestion}"</span>
-                  <Send className="w-3 h-3 text-indigo-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <Send className="w-3 h-3 text-indigo-600 dark:text-indigo-400 opacity-0 group-hover:opacity-100 transition-opacity" />
                 </button>
               ))}
             </div>
@@ -265,7 +275,7 @@ export const Chat: React.FC = () => {
                 className={`group relative rounded-2xl p-4 text-sm max-w-[85%] md:max-w-[80%] ${
                   msg.role === 'user'
                     ? 'bg-indigo-600 text-white rounded-br-none shadow-lg shadow-indigo-600/20'
-                    : 'bg-slate-900/90 border border-white/10 text-slate-200 rounded-bl-none shadow-md'
+                    : 'bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 rounded-bl-none shadow-sm dark:shadow-md'
                 }`}
               >
                 {/* Content */}
@@ -277,22 +287,25 @@ export const Chat: React.FC = () => {
 
                     {/* Citation Cards / Badges */}
                     {msg.sources && msg.sources.length > 0 && (
-                      <div className="mt-4 pt-3 border-t border-white/10">
-                        <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1">
-                          <BookOpen className="w-3 h-3 text-indigo-400" />
+                      <div className="mt-4 pt-3 border-t border-slate-200 dark:border-white/10">
+                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1">
+                          <BookOpen className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
                           Retrieved Sources ({msg.sources.length})
                         </p>
                         <div className="flex flex-wrap gap-2">
                           {msg.sources.map((src, sIdx) => (
                             <button
                               key={sIdx}
-                              onClick={() => setActiveCitation(src)}
-                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-300 text-xs transition-colors"
+                              onClick={() => {
+                                setCopiedCitation(false);
+                                setActiveCitation(src);
+                              }}
+                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs transition-colors"
                             >
                               <FileText className="w-3 h-3" />
                               <span className="truncate max-w-[150px]">{src.filename}</span>
                               {src.page && (
-                                <span className="text-[10px] bg-indigo-500/30 px-1 rounded text-white">
+                                <span className="text-[10px] bg-indigo-600 dark:bg-indigo-500/30 px-1 rounded text-white">
                                   p.{src.page}
                                 </span>
                               )}
@@ -310,7 +323,7 @@ export const Chat: React.FC = () => {
                     {index === messages.length - 1 && (
                       <button
                         onClick={handleRegenerateLast}
-                        className="p-1 text-slate-500 hover:text-slate-300"
+                        className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
                         title="Regenerate answer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -318,11 +331,11 @@ export const Chat: React.FC = () => {
                     )}
                     <button
                       onClick={() => copyToClipboard(msg.content, msg.id)}
-                      className="p-1 text-slate-500 hover:text-slate-300"
+                      className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
                       title="Copy response"
                     >
                       {copiedId === msg.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
@@ -332,7 +345,7 @@ export const Chat: React.FC = () => {
               </div>
 
               {msg.role === 'user' && (
-                <div className="w-8 h-8 rounded-xl bg-slate-800 border border-white/10 flex items-center justify-center text-slate-300 shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-white/10 flex items-center justify-center text-slate-700 dark:text-slate-300 shrink-0">
                   <UserIcon className="w-4.5 h-4.5" />
                 </div>
               )}
@@ -345,8 +358,8 @@ export const Chat: React.FC = () => {
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shrink-0 animate-pulse">
               <Bot className="w-4.5 h-4.5" />
             </div>
-            <div className="px-4 py-3 rounded-2xl bg-slate-900/90 border border-white/10 text-xs text-slate-400 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-indigo-400 animate-ping" />
+            <div className="px-4 py-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-indigo-500 dark:bg-indigo-400 animate-ping" />
               Retrieving relevant vectors & generating response...
             </div>
           </div>
@@ -356,27 +369,27 @@ export const Chat: React.FC = () => {
       </div>
 
       {/* Input Form Footer */}
-      <div className="p-4 border-t border-white/10 bg-slate-900/90 shrink-0 space-y-2">
+      <div className="p-4 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-slate-900/90 shrink-0 space-y-2">
         {error && (
-          <div className="max-w-4xl mx-auto p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between gap-2">
+          <div className="max-w-4xl mx-auto p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
-            <button onClick={clearError} className="p-0.5 hover:text-white" aria-label="Dismiss error">
+            <button onClick={clearError} className="p-0.5 hover:text-slate-900 dark:hover:text-white" aria-label="Dismiss error">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
         <form onSubmit={handleSend} className="max-w-4xl mx-auto relative flex items-end gap-2">
-          <div className="relative flex-1 bg-slate-900 border border-white/15 rounded-2xl focus-within:border-indigo-500 transition-colors shadow-inner">
+          <div className="relative flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-white/15 rounded-2xl focus-within:border-indigo-500 transition-colors shadow-inner">
             <textarea
               rows={1}
               value={inputPrompt}
               onChange={(e) => setInputPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ask anything about your knowledge base... (Press Enter to send)"
-              className="w-full px-4 py-3 rounded-2xl bg-transparent text-white placeholder-slate-500 text-sm focus:outline-none resize-none max-h-32 min-h-[48px]"
+              className="w-full px-4 py-3 rounded-2xl bg-transparent text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 text-sm focus:outline-none resize-none max-h-32 min-h-[48px]"
             />
           </div>
 
@@ -392,27 +405,30 @@ export const Chat: React.FC = () => {
 
       {/* Source Citation Modal / Drawer */}
       {activeCitation && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-lg rounded-2xl p-6 border border-white/10 shadow-2xl relative space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2 text-indigo-400">
+        <div className="fixed inset-0 z-50 bg-black/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel w-full max-w-lg rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl relative space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
+              <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
                 <BookOpen className="w-5 h-5" />
-                <h3 className="font-bold text-white text-base truncate">{activeCitation.filename}</h3>
+                <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">{activeCitation.filename}</h3>
               </div>
               <button
-                onClick={() => setActiveCitation(null)}
-                className="p-1 text-slate-400 hover:text-white"
+                onClick={() => {
+                  setActiveCitation(null);
+                  setCopiedCitation(false);
+                }}
+                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-400">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>Page: {activeCitation.page || 'N/A'}</span>
-                <span className="text-emerald-400 font-medium">ChromaDB Chunk Snippet</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium">ChromaDB Chunk Snippet</span>
               </div>
-              <div className="p-4 rounded-xl bg-slate-950 border border-white/10 font-mono text-xs text-slate-300 max-h-60 overflow-y-auto whitespace-pre-wrap">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 font-mono text-xs text-slate-700 dark:text-slate-300 max-h-60 overflow-y-auto whitespace-pre-wrap">
                 {activeCitation.content}
               </div>
             </div>
@@ -424,14 +440,17 @@ export const Chat: React.FC = () => {
                   setCopiedCitation(true);
                   setTimeout(() => setCopiedCitation(false), 2000);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center gap-1"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium flex items-center gap-1"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>{copiedCitation ? 'Copied!' : 'Copy Snippet'}</span>
               </button>
 
               <button
-                onClick={() => setActiveCitation(null)}
+                onClick={() => {
+                  setActiveCitation(null);
+                  setCopiedCitation(false);
+                }}
                 className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-medium"
               >
                 Close Preview

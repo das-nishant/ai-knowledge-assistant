@@ -46,6 +46,7 @@ export const Documents: React.FC = () => {
 
   // Summary State
   const [summaryData, setSummaryData] = useState<DocumentSummary | null>(null);
+  const [summaryCache, setSummaryCache] = useState<Record<number, DocumentSummary>>({});
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [summaryDocName, setSummaryDocName] = useState('');
@@ -77,12 +78,19 @@ export const Documents: React.FC = () => {
 
   const handleGenerateSummary = async (docId: number, filename: string) => {
     setSummaryDocName(filename);
+    setSummaryError(null);
+    if (summaryCache[docId]) {
+      setSummaryData(summaryCache[docId]);
+      setIsGeneratingSummary(false);
+      return;
+    }
+
     setIsGeneratingSummary(true);
     setSummaryData(null);
-    setSummaryError(null);
     try {
       const res = await documentService.generateSummary(docId);
       setSummaryData(res);
+      setSummaryCache((prev) => ({ ...prev, [docId]: res }));
     } catch (err: any) {
       setSummaryError(err.response?.data?.detail || 'Failed to generate document summary.');
     } finally {
@@ -102,7 +110,14 @@ export const Documents: React.FC = () => {
     if (!deleteConfirmId) return;
     setIsDeleting(true);
     try {
-      await deleteDocument(deleteConfirmId);
+      const deleted = await deleteDocument(deleteConfirmId);
+      if (deleted) {
+        setSummaryCache((prev) => {
+          const next = { ...prev };
+          delete next[deleteConfirmId];
+          return next;
+        });
+      }
     } finally {
       setIsDeleting(false);
       setDeleteConfirmId(null);
@@ -122,16 +137,16 @@ export const Documents: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-            <FileText className="w-6 h-6 text-indigo-400" />
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+            <FileText className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
             Knowledge Base Documents
           </h1>
-          <p className="text-slate-400 text-sm mt-0.5">
+          <p className="text-slate-600 dark:text-slate-400 text-sm mt-0.5">
             Manage your PDF knowledge base, generate AI executive summaries, or re-index files.
           </p>
         </div>
 
-        <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs cursor-pointer shadow-lg shadow-indigo-600/30 transition-all glow-btn shrink-0">
+        <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs cursor-pointer shadow-lg shadow-indigo-600/25 transition-all glow-btn shrink-0">
           {isUploading ? (
             <span className="flex items-center gap-2">
               <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -155,12 +170,12 @@ export const Documents: React.FC = () => {
 
       {/* Error Alert */}
       {error && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-          <button onClick={clearError} className="p-1 hover:text-white">
+          <button onClick={clearError} className="p-1 hover:text-slate-900 dark:hover:text-white">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -168,66 +183,66 @@ export const Documents: React.FC = () => {
 
       {/* Stats overview */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="glass-panel p-4 rounded-xl border border-white/10 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center shrink-0">
+        <div className="glass-panel p-4 rounded-xl border border-slate-200 dark:border-white/10 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <FileText className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-slate-400 text-xs uppercase font-medium">Total Files</p>
-            <p className="text-lg font-bold text-white">{stats?.total_documents || documents.length}</p>
+            <p className="text-slate-500 dark:text-slate-400 text-xs uppercase font-medium">Total Files</p>
+            <p className="text-lg font-bold text-slate-900 dark:text-white">{stats?.total_documents ?? documents.length}</p>
           </div>
         </div>
 
-        <div className="glass-panel p-4 rounded-xl border border-white/10 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-purple-500/10 text-purple-400 flex items-center justify-center shrink-0">
+        <div className="glass-panel p-4 rounded-xl border border-slate-200 dark:border-white/10 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-purple-50 dark:bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
             <Layers className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-slate-400 text-xs uppercase font-medium">Indexed Pages</p>
-            <p className="text-lg font-bold text-white">{stats?.total_pages || 0}</p>
+            <p className="text-slate-500 dark:text-slate-400 text-xs uppercase font-medium">Indexed Pages</p>
+            <p className="text-lg font-bold text-slate-900 dark:text-white">{stats?.total_pages || 0}</p>
           </div>
         </div>
 
-        <div className="glass-panel p-4 rounded-xl border border-white/10 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
+        <div className="glass-panel p-4 rounded-xl border border-slate-200 dark:border-white/10 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
             <HardDrive className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-slate-400 text-xs uppercase font-medium">Storage Size</p>
-            <p className="text-lg font-bold text-white">{formatBytes(stats?.total_file_size_bytes)}</p>
+            <p className="text-slate-500 dark:text-slate-400 text-xs uppercase font-medium">Storage Size</p>
+            <p className="text-lg font-bold text-slate-900 dark:text-white">{formatBytes(stats?.total_file_size_bytes)}</p>
           </div>
         </div>
       </div>
 
       {/* Search & Filter Bar */}
-      <div className="glass-panel p-4 rounded-2xl border border-white/10 flex items-center gap-3">
+      <div className="glass-panel p-4 rounded-2xl border border-slate-200 dark:border-white/10 flex items-center gap-3">
         <Search className="w-4 h-4 text-slate-400 shrink-0" />
         <input
           type="text"
           value={searchTerm}
           onChange={handleSearch}
           placeholder="Search documents by filename..."
-          className="w-full bg-transparent text-white placeholder-slate-500 text-sm focus:outline-none"
+          className="w-full bg-transparent text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 text-sm focus:outline-none"
         />
       </div>
 
       {/* Document Table */}
-      <div className="glass-panel rounded-2xl border border-white/10 overflow-hidden">
+      <div className="glass-panel rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden">
         {isLoading ? (
-          <div className="p-12 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-            <span className="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+          <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-sm flex items-center justify-center gap-2">
+            <span className="w-4 h-4 border-2 border-indigo-500 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
             Loading documents...
           </div>
         ) : documents.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 space-y-3">
-            <FileText className="w-10 h-10 mx-auto text-slate-600" />
+          <div className="p-12 text-center text-slate-500 dark:text-slate-400 space-y-3">
+            <FileText className="w-10 h-10 mx-auto text-slate-400 dark:text-slate-600" />
             <p className="text-sm">No PDF documents found in your knowledge base.</p>
             <p className="text-xs text-slate-500">Upload a PDF to get started with document RAG.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-900/80 text-slate-400 font-semibold uppercase tracking-wider border-b border-white/10">
+              <thead className="bg-slate-100/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider border-b border-slate-200 dark:border-white/10">
                 <tr>
                   <th className="p-4">Filename</th>
                   <th className="p-4">Page Count</th>
@@ -237,11 +252,11 @@ export const Documents: React.FC = () => {
                   <th className="p-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5 text-slate-300">
+              <tbody className="divide-y divide-slate-200 dark:divide-white/5 text-slate-700 dark:text-slate-300">
                 {documents.map((doc) => (
-                  <tr key={doc.id} className="hover:bg-white/5 transition-colors">
-                    <td className="p-4 font-medium text-white flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-600/20 text-indigo-300 flex items-center justify-center shrink-0">
+                  <tr key={doc.id} className="hover:bg-slate-50 dark:hover:bg-white/5 transition-colors">
+                    <td className="p-4 font-medium text-slate-900 dark:text-white flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
                         <FileText className="w-4 h-4" />
                       </div>
                       <span className="truncate max-w-xs">{doc.filename}</span>
@@ -252,10 +267,10 @@ export const Documents: React.FC = () => {
                       <span
                         className={`font-semibold px-2.5 py-1 rounded-full text-[10px] border flex items-center gap-1 w-max ${
                           doc.status === 'indexed'
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
                             : doc.status === 'processing'
-                            ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                            : 'bg-red-500/10 text-red-400 border-red-500/20'
+                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
+                            : 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20'
                         }`}
                       >
                         {doc.status === 'indexed' ? (
@@ -266,7 +281,7 @@ export const Documents: React.FC = () => {
                         {doc.status}
                       </span>
                     </td>
-                    <td className="p-4 text-slate-400">
+                    <td className="p-4 text-slate-500 dark:text-slate-400">
                       {new Date(doc.uploaded_at).toLocaleDateString()}
                     </td>
                     <td className="p-4 text-right">
@@ -284,7 +299,7 @@ export const Documents: React.FC = () => {
                         <button
                           onClick={() => handleAskInChat(doc.id)}
                           title="Ask in Chat"
-                          className="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-300 hover:bg-indigo-600/40 transition-colors"
+                          className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-600/40 transition-colors"
                         >
                           <MessageSquare className="w-3.5 h-3.5" />
                         </button>
@@ -292,7 +307,7 @@ export const Documents: React.FC = () => {
                         <button
                           onClick={() => reindexDocument(doc.id)}
                           title="Re-index into ChromaDB"
-                          className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition-colors"
+                          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                         </button>
@@ -300,7 +315,7 @@ export const Documents: React.FC = () => {
                         <button
                           onClick={() => setDeleteConfirmId(doc.id)}
                           title="Delete document"
-                          className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors"
+                          className="p-1.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -316,17 +331,17 @@ export const Documents: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {deleteConfirmId && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-md rounded-2xl p-6 border border-white/10 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-white">Delete Document</h3>
-            <p className="text-xs text-slate-400">
+        <div className="fixed inset-0 z-50 bg-black/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel w-full max-w-md rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Delete Document</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Are you sure you want to delete this document? This will remove the file from storage and purge all associated vector embeddings from ChromaDB.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 onClick={() => setDeleteConfirmId(null)}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700 disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -351,12 +366,12 @@ export const Documents: React.FC = () => {
 
       {/* AI Summary Modal */}
       {(isGeneratingSummary || summaryData || summaryError) && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-2xl rounded-2xl p-6 border border-white/10 shadow-2xl space-y-4 max-h-[85vh] flex flex-col relative">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2 text-purple-400">
+        <div className="fixed inset-0 z-50 bg-black/60 dark:bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="glass-panel w-full max-w-2xl rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl space-y-4 max-h-[85vh] flex flex-col relative">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
+              <div className="flex items-center gap-2 text-purple-600 dark:text-purple-400">
                 <Sparkles className="w-5 h-5" />
-                <h3 className="font-bold text-white text-base truncate">
+                <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">
                   AI Summary: {summaryDocName}
                 </h3>
               </div>
@@ -366,7 +381,7 @@ export const Documents: React.FC = () => {
                   setSummaryError(null);
                   setIsGeneratingSummary(false);
                 }}
-                className="p-1 text-slate-400 hover:text-white"
+                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -374,13 +389,13 @@ export const Documents: React.FC = () => {
 
             <div className="flex-1 overflow-y-auto pr-2 space-y-3">
               {isGeneratingSummary ? (
-                <div className="p-12 text-center text-slate-400 space-y-3">
+                <div className="p-12 text-center text-slate-500 dark:text-slate-400 space-y-3">
                   <span className="w-8 h-8 border-3 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto block" />
-                  <p className="text-sm font-medium text-white">Analyzing document structure & key concepts...</p>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">Analyzing document structure & key concepts...</p>
                   <p className="text-xs text-slate-500">Generating executive summary with AI Language Model...</p>
                 </div>
               ) : summaryError ? (
-                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{summaryError}</span>
                 </div>
@@ -390,12 +405,12 @@ export const Documents: React.FC = () => {
             </div>
 
             {summaryData && (
-              <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+              <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex items-center justify-between">
                 <button
                   onClick={copySummary}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
                 >
-                  {copiedSummary ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedSummary ? <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedSummary ? 'Copied Summary' : 'Copy Summary'}</span>
                 </button>
 
