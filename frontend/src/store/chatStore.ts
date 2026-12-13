@@ -12,6 +12,7 @@ interface ChatState {
   isLoadingMessages: boolean;
   isSending: boolean;
   error: string | null;
+  failedPrompt: string | null;
 
   clearError: () => void;
   setSelectedDocumentId: (docId: number | null) => void;
@@ -39,9 +40,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isLoadingConversations: false,
   isLoadingMessages: false,
   isSending: false,
+  failedPrompt: null,
   error: null,
 
-  clearError: () => set({ error: null }),
+  clearError: () => set({ failedPrompt: null, error: null }),
 
   setSelectedDocumentId: (docId: number | null) => set({ selectedDocumentId: docId }),
 
@@ -63,7 +65,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectConversation: async (conversationId: number) => {
     const request = ++view;
-    set({ currentConversationId: conversationId, messages: [], currentTitle: null, isSending: false, isLoadingMessages: true, error: null });
+    set({ currentConversationId: conversationId, messages: [], currentTitle: null, isSending: false, isLoadingMessages: true, failedPrompt: null, error: null });
     try {
       const detail = await chatService.getConversationDetail(conversationId);
       if (request !== view) return;
@@ -89,6 +91,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       currentConversationId: null,
       currentTitle: 'New Conversation',
       messages: [],
+      failedPrompt: null,
       error: null,
     });
   },
@@ -108,6 +111,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({
       messages: [...messages, tempUserMsg],
       isSending: true,
+      failedPrompt: null,
       error: null,
     });
 
@@ -137,8 +141,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       get().fetchConversations();
     } catch (err: any) {
       if (request !== view) return;
+      const detail = err.response?.data?.detail;
       set({
-        error: err.response?.data?.detail || 'Failed to generate AI response',
+        messages,
+        failedPrompt: prompt,
+        error: typeof detail === 'string' ? detail : 'Failed to generate AI response',
         isSending: false,
       });
     }
@@ -158,6 +165,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({
       messages: messages.slice(0, cutoffIndex + 1),
       isSending: true,
+      failedPrompt: null,
       error: null,
     });
 
@@ -242,6 +250,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isSending: false,
       currentConversationId: null,
       currentTitle: null,
+      failedPrompt: null,
       error: null,
     });
   },

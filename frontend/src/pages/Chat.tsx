@@ -30,6 +30,8 @@ export const Chat: React.FC = () => {
     currentConversationId,
     selectedDocumentId,
     isSending,
+    isLoadingMessages,
+    failedPrompt,
     error,
     clearError,
     setSelectedDocumentId,
@@ -70,7 +72,7 @@ export const Chat: React.FC = () => {
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!inputPrompt.trim() || isSending) return;
+    if (!inputPrompt.trim() || isSending || isLoadingMessages) return;
 
     const prompt = inputPrompt;
     setInputPrompt('');
@@ -376,6 +378,18 @@ export const Chat: React.FC = () => {
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
+            {failedPrompt && (
+              <button
+                type="button"
+                className="shrink-0 underline"
+                onClick={() => {
+                  setInputPrompt((draft) => draft ? failedPrompt + '\n' + draft : failedPrompt);
+                  clearError();
+                }}
+              >
+                Restore question
+              </button>
+            )}
             <button onClick={clearError} className="p-0.5 hover:text-slate-900 dark:hover:text-white" aria-label="Dismiss error">
               <X className="w-3.5 h-3.5" />
             </button>
@@ -395,7 +409,7 @@ export const Chat: React.FC = () => {
 
           <button
             type="submit"
-            disabled={!inputPrompt.trim() || isSending}
+            disabled={!inputPrompt.trim() || isSending || isLoadingMessages}
             className="w-12 h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-indigo-500 text-white flex items-center justify-center glow-btn disabled:opacity-40 transition-all shrink-0 shadow-lg shadow-indigo-600/30"
           >
             <Send className="w-5 h-5" />

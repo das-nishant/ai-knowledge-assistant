@@ -40,3 +40,28 @@ it('does not append an old reply to a new chat', async () => {
   expect(state().messages).toEqual([]);
   expect(state().currentConversationId).toBeNull();
 });
+
+it('removes the optimistic message and retains a failed question for editing', async () => {
+  state().startNewChat();
+  vi.mocked(chatService.sendMessage).mockRejectedValueOnce({
+    response: { data: { detail: [{ msg: 'validation failed' }] } },
+  });
+  await state().sendMessage('explain chapter 2');
+  expect(state().messages).toEqual([]);
+  expect(state().failedPrompt).toBe('explain chapter 2');
+  expect(typeof state().error).toBe('string');
+  expect(state().isSending).toBe(false);
+  state().clearAllConversations();
+  expect(state().failedPrompt).toBeNull();
+});
+
+it('does not restore a rejected prompt into another chat', async () => {
+  const reply = Promise.withResolvers<never>();
+  vi.mocked(chatService.sendMessage).mockReturnValueOnce(reply.promise);
+  const pending = state().sendMessage('old question');
+  state().startNewChat();
+  reply.reject(new Error('offline'));
+  await pending;
+  expect(state().failedPrompt).toBeNull();
+  expect(state().error).toBeNull();
+});
