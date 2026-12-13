@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+import anyio
 from fastapi import FastAPI, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
-from app.api.document import router as document_router
+from app.api.document import router as document_router, retry_pending_deletions
 
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
@@ -34,10 +35,25 @@ def _init_database():
         raise
 
 
+async def _cleanup_loop():
+    cursor = 0
+    while True:
+        try:
+            cursor = await anyio.to_thread.run_sync(retry_pending_deletions, cursor)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Cleanup scan failed (%s)", type(exc).__name__)
+        await anyio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _init_database()
-    yield
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(_cleanup_loop)
+        try:
+            yield
+        finally:
+            tasks.cancel_scope.cancel()
 
 
 app = FastAPI(

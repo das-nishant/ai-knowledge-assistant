@@ -15,6 +15,7 @@ from app.core.config import (
 from app.core.database import get_db, SessionLocal
 from app.api.deps import get_current_user
 from app.models.user import User
+from app.models.document import Document
 from app.rag.loader import load_pdf, extract_summary_sample
 from app.rag.vectorstore import create_vectorstore, delete_document_vectors
 from app.repositories.document_repository import (
@@ -290,6 +291,12 @@ def remove_document(
         if not doc:
             return {"message": "Document deleted successfully", "document_id": document_id}
 
+    _finish_deletion(db, doc)
+    return {"message": "Document deleted successfully", "document_id": document_id}
+
+
+def _finish_deletion(db: Session, doc: Document):
+    """Called only while holding the pending document row lock."""
     if not delete_document_vectors(document_id=doc.id):
         raise HTTPException(503, "Vector cleanup failed. Retry deletion.")
 
@@ -300,8 +307,29 @@ def remove_document(
     except OSError as exc:
         raise HTTPException(503, "File cleanup failed. Retry deletion.") from exc
 
-    delete_document(db=db, document_id=doc.id, user_id=current_user.id)
-    return {"message": "Document deleted successfully", "document_id": document_id}
+    delete_document(db=db, document_id=doc.id, user_id=doc.user_id)
+
+
+def retry_pending_deletions(after_id: int = 0, batch_size: int = 25) -> int:
+    """Advance past failures so a broken file cannot starve later retries."""
+    with SessionLocal() as db:
+        ids = [row.id for row in db.query(Document.id).filter(
+            Document.status == "deleting", Document.id > after_id
+        ).order_by(Document.id).limit(batch_size)]
+
+    for document_id in ids:
+        try:
+            with SessionLocal() as db:
+                doc = db.query(Document).filter(
+                    Document.id == document_id, Document.status == "deleting"
+                ).with_for_update(skip_locked=True).first()
+                if doc is not None:
+                    _finish_deletion(db, doc)
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Deletion retry failed for document %s (%s)", document_id, type(exc).__name__
+            )
+    return ids[-1] if len(ids) == batch_size else 0
 
 
 @router.post("/{document_id}/reindex", response_model=DocumentResponse)
