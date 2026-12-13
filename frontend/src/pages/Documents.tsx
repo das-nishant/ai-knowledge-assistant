@@ -175,6 +175,9 @@ export const Documents: React.FC = () => {
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
+          <button onClick={() => { fetchDocuments(searchTerm); fetchStats(); }}>
+            Refresh
+          </button>
           <button onClick={clearError} className="p-1 hover:text-slate-900 dark:hover:text-white">
             <X className="w-4 h-4" />
           </button>

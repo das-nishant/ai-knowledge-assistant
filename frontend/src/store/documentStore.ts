@@ -24,7 +24,10 @@ const MAX_POLL_ATTEMPTS = 24; // up to ~60s for large PDFs
 
 export const useDocumentStore = create<DocumentState>((set, get) => {
   const pollProcessingDocument = (documentId: number, attempt = 0) => {
-    if (attempt >= MAX_POLL_ATTEMPTS) return;
+    if (attempt >= MAX_POLL_ATTEMPTS) {
+      set({ error: 'Indexing is taking longer than expected. Refresh to check progress.' });
+      return;
+    }
 
     setTimeout(async () => {
       try {

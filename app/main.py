@@ -1,5 +1,6 @@
+import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -8,7 +9,8 @@ from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.document import router as document_router
 
-from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT
+from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
+from app.rag import embeddings
 from app.core.database import Base, engine, get_db
 import app.models  # noqa: F401 — ensure all ORM models are registered on Base
 
@@ -27,8 +29,9 @@ def _init_database():
                 conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();'))
                 conn.execute(text('ALTER TABLE messages ADD COLUMN IF NOT EXISTS sources JSON;'))
                 conn.commit()
-    except Exception as e:
-        print(f"DB startup sync notice: {e}")
+    except Exception:
+        logging.getLogger(__name__).exception("Database initialization failed")
+        raise
 
 
 @asynccontextmanager
@@ -71,8 +74,13 @@ def home():
     }
 
 
+@app.get("/live")
+def live():
+    return {"status": "alive"}
+
+
 @app.get("/health")
-def health(db: Session = Depends(get_db)):
+def health(response: Response, db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
         db_status = "connected"
@@ -80,9 +88,14 @@ def health(db: Session = Depends(get_db)):
     except Exception:
         db_status = "disconnected"
         overall = "degraded"
+        response.status_code = 503
 
     return {
         "status": overall,
         "database": db_status,
-        "rag_engine": "ready",
+        # Passive diagnostics only. A configured key does not prove provider access.
+        "rag_engine": "unverified" if GROQ_API_KEY else "unconfigured",
+        "embedding_model": "loaded" if embeddings.model_loaded() else "not_loaded",
+        "llm": "configured" if GROQ_API_KEY else "unconfigured",
+        "vector_database": "unchecked",
     }

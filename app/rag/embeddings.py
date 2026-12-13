@@ -4,6 +4,10 @@ from langchain_huggingface import HuggingFaceEmbeddings
 _EMBEDDING_MODEL_CACHE = None
 
 
+def model_loaded() -> bool:
+    return _EMBEDDING_MODEL_CACHE is not None
+
+
 def get_embedding_model():
     """
     Load and cache the embedding model globally in memory.

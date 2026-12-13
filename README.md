@@ -210,7 +210,8 @@ npm run build
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
 | `/` | `GET` | Service status banner |
-| `/health` | `GET` | Live database & service health check |
+| `/live` | `GET` | Process liveness |
+| `/health` | `GET` | Database readiness (503 on failure) and passive AI configuration. This does not contact Groq or load embeddings. |
 | `/auth/register` | `POST` | Register a new user account |
 | `/auth/login` | `POST` | Authenticate user and issue JWT token |
 | `/auth/me` | `GET` | Fetch current authenticated user profile |
