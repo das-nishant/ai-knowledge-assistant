@@ -195,7 +195,7 @@ export const Chat: React.FC = () => {
               <option value="" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                 All Knowledge Base PDFs
               </option>
-              {documents.map((doc) => (
+              {documents.filter((doc) => doc.status !== 'deleting').map((doc) => (
                 <option key={doc.id} value={doc.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                   📄 {doc.filename}
                 </option>

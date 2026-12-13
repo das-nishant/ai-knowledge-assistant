@@ -126,6 +126,13 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         return true;
       } catch (err: any) {
         set({ error: err.response?.data?.detail || 'Failed to delete document' });
+        if (err.response?.status === 503 && err.response.data?.detail?.includes?.('Retry deletion')) {
+          set((state) => ({
+            documents: state.documents.map((doc) =>
+              doc.id === documentId ? { ...doc, status: 'deleting' as const } : doc
+            ),
+          }));
+        }
         return false;
       }
     },

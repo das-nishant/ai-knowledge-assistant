@@ -9,6 +9,9 @@ from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
 from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter
 from app.rag.vectorstore import get_vectorstore
+from app.models.document import Document
+import fastapi
+from sqlalchemy import select
 
 from app.repositories.conversation_repository import (
     create_conversation,
@@ -215,8 +218,17 @@ def _run_rag_pipeline(
     history: list,
     user_id: int | None = None,
     document_id: int | None = None,
+    db: Session | None = None,
 ) -> tuple[str, list[dict]]:
     """Retrieve context chunks, enforce token safety budget, and invoke the RAG LLM chain."""
+    pending = set()
+    if db is not None:
+        pending = set(db.scalars(select(Document.id).where(
+            Document.user_id == user_id, Document.status == "deleting"
+        )))
+        if document_id in pending:
+            raise fastapi.HTTPException(409, "Document deletion pending.")
+
     search_queries = plan_search_queries(message, history)
     primary_query = search_queries[0]
 
@@ -236,6 +248,8 @@ def _run_rag_pipeline(
         else rerank_with_rrf(ranked_lists, query=primary_query, top_k=6)
     )
 
+    docs = [d for d in docs if d.metadata.get("document_id") not in pending]
+
     # Smart page / page-range extraction & broad overview intro boosting
     target_pages = extract_target_pages(message) or extract_target_pages(primary_query)
     if not target_pages and _is_overview_query(primary_query):
@@ -249,6 +263,7 @@ def _run_rag_pipeline(
             document_id=document_id,
             k_per_page=3 if len(target_pages) > 1 else 4,
         )
+        page_specific_docs = [d for d in page_specific_docs if d.metadata.get("document_id") not in pending]
         if page_specific_docs:
             existing_keys = {
                 (d.metadata.get("filename"), d.metadata.get("page"), d.page_content[:160])
@@ -354,6 +369,7 @@ def generate_response(
     )
 
     response, sources = _run_rag_pipeline(
+        db=db,
         message=message,
         history=history,
         user_id=user_id,
@@ -407,6 +423,7 @@ def regenerate_last_response(
 
     prior_history = _build_history(msgs[:last_user_idx])
     response, sources = _run_rag_pipeline(
+        db=db,
         message=last_user_msg.content,
         history=prior_history,
         user_id=user_id,

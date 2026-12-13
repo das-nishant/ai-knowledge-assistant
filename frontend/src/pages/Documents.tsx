@@ -286,32 +286,37 @@ export const Documents: React.FC = () => {
                     </td>
                     <td className="p-4 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {/* AI Summary Button */}
-                        <button
-                          onClick={() => handleGenerateSummary(doc.id, doc.filename)}
-                          title="Generate AI Executive Summary"
-                          className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-medium text-[11px] flex items-center gap-1.5 shadow hover:from-purple-500 hover:to-indigo-500 transition-all"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          <span>AI Summary</span>
-                        </button>
+                        {doc.status === 'deleting' ? (
+                          <span>Retry deletion</span>
+                        ) : (
+                          <>
+                          <button
+                            onClick={() => handleGenerateSummary(doc.id, doc.filename)}
+                            title="Generate AI Executive Summary"
+                            className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-medium text-[11px] flex items-center gap-1.5 shadow hover:from-purple-500 hover:to-indigo-500 transition-all"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>AI Summary</span>
+                          </button>
 
-                        <button
-                          onClick={() => handleAskInChat(doc.id)}
-                          title="Ask in Chat"
-                          className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-600/40 transition-colors"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                        </button>
+                          <button
+                            onClick={() => handleAskInChat(doc.id)}
+                            title="Ask in Chat"
+                            className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-600/40 transition-colors"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          </button>
 
-                        <button
-                          onClick={() => reindexDocument(doc.id)}
-                          title="Re-index into ChromaDB"
-                          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        </button>
+                          <button
+                            onClick={() => reindexDocument(doc.id)}
+                            title="Re-index into ChromaDB"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
 
+                          </>
+                        )}
                         <button
                           onClick={() => setDeleteConfirmId(doc.id)}
                           title="Delete document"
