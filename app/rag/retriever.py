@@ -1,5 +1,6 @@
 """Hybrid retriever utilities (semantic MMR + exact keyword lookup + RRF reranking)."""
 import re
+from fastapi import HTTPException
 from langchain_core.documents import Document as LCDocument
 from app.rag.vectorstore import get_vectorstore
 
@@ -175,27 +176,22 @@ def retrieve_documents(
     semantic_docs: list[LCDocument] = []
     candidate_k = max(top_k * 2, 10)
 
-    try:
-        retriever = get_retriever(
-            user_id=user_id,
-            document_id=document_id,
-            top_k=candidate_k,
-            search_type=search_type,
-        )
-        semantic_docs = retriever.invoke(query)
-    except Exception:
-        if search_type != "similarity":
-            try:
-                fallback = get_retriever(
-                    user_id=user_id,
-                    document_id=document_id,
-                    top_k=candidate_k,
-                    search_type="similarity",
-                )
-                semantic_docs = fallback.invoke(query)
-            except Exception as fallback_err:
-                print(f"Retrieval notice: {fallback_err}")
-                semantic_docs = []
+    methods = [search_type] if search_type == "similarity" else [search_type, "similarity"]
+    for method in methods:
+        try:
+            retriever = get_retriever(
+                user_id=user_id, document_id=document_id, top_k=candidate_k, search_type=method
+            )
+            semantic_docs = retriever.invoke(query)
+            break
+        except Exception as exc:
+            last_error = exc
+    else:
+        # A keyword hit can still answer the question during a semantic outage.
+        matches = _keyword_exact_search(query=query, user_id=user_id, document_id=document_id)
+        if matches:
+            return matches[:top_k]
+        raise HTTPException(503, "Document retrieval unavailable. Please retry.") from last_error
 
     keyword_docs = _keyword_exact_search(
         query=query,
