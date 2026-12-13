@@ -11,6 +11,7 @@ from app.api.document import router as document_router
 
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
+from app.core.events import RequestLog
 from app.core.database import Base, engine, get_db
 import app.models  # noqa: F401 — ensure all ORM models are registered on Base
 
@@ -53,11 +54,13 @@ cors_kwargs: dict = {
     "allow_credentials": not allow_wildcard,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
+    "expose_headers": ["X-Request-ID"],
 }
 if not allow_wildcard and ENVIRONMENT != "production":
     cors_kwargs["allow_origin_regex"] = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
+app.add_middleware(RequestLog)
 
 # Register Routers
 app.include_router(auth_router)

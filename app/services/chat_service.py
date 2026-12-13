@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langchain_groq import ChatGroq
 from langchain_core.output_parsers import StrOutputParser
 
+from app.core.events import failure
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
 from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter
@@ -210,7 +211,7 @@ def _fetch_page_docs(
             )
         return collected
     except Exception as e:
-        print(f"Page-specific search notice: {e}")
+        failure("page_search_failed", e, document_id)
         return []
 
 
@@ -319,7 +320,7 @@ def _run_rag_pipeline(
     except Exception as e:
         err_str = str(e)
         if "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str:
-            print(f"Token limit fallback triggered: {err_str}")
+            failure("context_retry", e, document_id)
             try:
                 context, sources = _build_context(docs, 2000)
                 response = chain.invoke(
@@ -330,8 +331,10 @@ def _run_rag_pipeline(
                     }
                 )
             except Exception as retry_err:
+                failure("generation_retry_failed", retry_err, document_id)
                 raise HTTPException(503, "Generation limit reached. Please retry later.") from retry_err
         else:
+            failure("generation_failed", e, document_id)
             raise HTTPException(503, "Answer generation unavailable. Please retry.") from e
 
     if not response or not response.strip():
