@@ -1,0 +1,37 @@
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+import test_api as fixtures
+from app.rag import vectorstore
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_failed_cleanup_can_be_retried(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, _ = case._register_and_auth_headers()
+        with patch.object(fixtures.document_api, "load_pdf", return_value=[]), \
+             patch.object(fixtures.document_api, "create_vectorstore"):
+            doc = case.client.post("/documents/upload", headers=headers,
+                files={"file": ("notes.pdf", b"%PDF-1.4 test", "application/pdf")}).json()
+        with fixtures.TestingSessionLocal() as db:
+            path = Path(fixtures.document_api.get_document_by_id(db, doc["id"]).filepath)
+        url = f"/documents/{doc['id']}"
+        with patch.object(fixtures.document_api, "delete_document_vectors", side_effect=[False, True]):
+            self.assertEqual(case.client.delete(url, headers=headers).status_code, 503)
+            self.assertTrue(path.exists())
+            self.assertEqual(case.client.delete(url, headers=headers).status_code, 200)
+            self.assertFalse(path.exists())
+
+    def test_failed_write_only_removes_new_chunks(self):
+        with patch.object(vectorstore, "get_vectorstore") as factory:
+            store = factory.return_value
+            store.get.return_value = {"ids": ["old"]}
+            store.add_documents.side_effect = RuntimeError("failed")
+            with self.assertRaises(RuntimeError):
+                vectorstore.create_vectorstore("test.pdf", document_id=1,
+                    documents=[fixtures.LCDocument(page_content="hello")])
+            ids = store.add_documents.call_args.kwargs["ids"]
+            self.assertNotIn("old", ids)
+            store.delete.assert_called_once_with(ids=ids)

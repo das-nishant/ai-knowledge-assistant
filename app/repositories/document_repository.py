@@ -36,10 +36,12 @@ def get_documents_by_user(db: Session, user_id: int | None = None, search: str |
     return query.order_by(Document.uploaded_at.desc()).all()
 
 
-def get_document_by_id(db: Session, document_id: int, user_id: int | None = None) -> Document | None:
+def get_document_by_id(db: Session, document_id: int, user_id: int | None = None, *, lock: bool = False) -> Document | None:
     query = db.query(Document).filter(Document.id == document_id)
     if user_id is not None:
         query = query.filter(Document.user_id == user_id)
+    if lock:
+        query = query.with_for_update()
     return query.first()
 
 

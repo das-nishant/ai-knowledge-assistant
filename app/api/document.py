@@ -43,6 +43,10 @@ def process_indexing_background(
     db = SessionLocal()
     page_count = 0
     try:
+        # Serialize with delete and reindex, including jobs queued before deletion.
+        doc = get_document_by_id(db, document_id, user_id, lock=True)
+        if not doc or doc.status != "processing":
+            return
         pdf_docs = load_pdf(file_path)
         page_count = len(pdf_docs) if pdf_docs else 0
         create_vectorstore(
@@ -267,23 +271,23 @@ def remove_document(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id)
+    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
     if not doc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Document not found",
         )
 
-    try:
-        delete_document_vectors(document_id=doc.id)
-    except Exception as e:
-        print(f"Notice: vector store delete notice: {e}")
+    if not delete_document_vectors(document_id=doc.id):
+        raise HTTPException(503, "Vector cleanup failed. Retry deletion.")
 
-    if os.path.exists(doc.filepath):
-        try:
-            os.remove(doc.filepath)
-        except Exception as e:
-            print(f"Notice: file delete notice: {e}")
+    try:
+        os.remove(doc.filepath)
+    except FileNotFoundError:
+        pass  # A previous attempt already removed the file.
+    except OSError as exc:
+        update_document_status(db, doc.id, "failed")
+        raise HTTPException(503, "File cleanup failed. Retry deletion.") from exc
 
     delete_document(db=db, document_id=doc.id, user_id=current_user.id)
     return {"message": "Document deleted successfully", "document_id": document_id}
@@ -296,7 +300,7 @@ def reindex_document(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id)
+    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
     if not doc or not os.path.exists(doc.filepath):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -305,7 +309,6 @@ def reindex_document(
 
     try:
         pdf_docs = load_pdf(doc.filepath)
-        delete_document_vectors(document_id=doc.id)
         create_vectorstore(
             file_path=doc.filepath,
             user_id=current_user.id,
@@ -322,7 +325,7 @@ def reindex_document(
         return DocumentResponse.model_validate(updated)
     except Exception as e:
         print(f"Reindex error for document {document_id}: {e}")
-        update_document_status(db=db, document_id=doc.id, status="failed")
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to re-index document. Verify the PDF contains extractable text.",
