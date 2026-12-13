@@ -210,6 +210,35 @@ def _fetch_page_docs(
         return []
 
 
+def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
+    """Only expose excerpts actually included in this generation attempt."""
+    parts = []
+    sources = []
+    seen = set()
+    for doc in docs:
+        filename = doc.metadata.get("filename", "Document")
+        page = doc.metadata.get("page")
+        key = (doc.metadata.get("document_id"), filename, page, doc.page_content)
+        if key in seen:
+            continue
+        seen.add(key)
+        header = f"[Source: {filename}, Page: {page if page is not None else 'N/A'}]\n"
+        available = budget - len(header) - (2 if parts else 0)
+        if available <= 0:
+            break
+        excerpt = doc.page_content[:available]
+        if not excerpt.strip():
+            continue
+        parts.append(header + excerpt)
+        sources.append({
+            "filename": filename,
+            "page": page,
+            "content": excerpt[:500] + ("..." if len(excerpt) > 500 else ""),
+        })
+        budget = available - len(excerpt)
+    return "\n\n".join(parts) or "No relevant context found in uploaded documents.", sources
+
+
 def _run_rag_pipeline(
     message: str,
     history: list,
@@ -260,39 +289,7 @@ def _run_rag_pipeline(
             ]
             docs = extra_docs + docs
 
-    sources: list[dict] = []
-    context_parts: list[str] = []
-    seen_context_keys: set[tuple] = set()
-    total_chars = 0
-
-    for doc in docs:
-        filename = doc.metadata.get("filename", "Document")
-        page = doc.metadata.get("page", None)
-        chunk_text = doc.page_content
-        dedup_key = (filename, page, chunk_text[:160])
-        if dedup_key in seen_context_keys:
-            continue
-        seen_context_keys.add(dedup_key)
-
-        source_obj = {
-            "filename": filename,
-            "page": page,
-            "content": chunk_text[:500] + ("..." if len(chunk_text) > 500 else ""),
-        }
-        if source_obj not in sources:
-            sources.append(source_obj)
-
-        part_str = f"[Source: {filename}, Page: {page if page is not None else 'N/A'}]\n{chunk_text}"
-        if total_chars + len(part_str) <= MAX_CONTEXT_CHARS:
-            context_parts.append(part_str)
-            total_chars += len(part_str)
-        else:
-            remaining_chars = MAX_CONTEXT_CHARS - total_chars
-            if remaining_chars > 200:
-                context_parts.append(part_str[:remaining_chars] + "...\n[Context truncated for length]")
-            break
-
-    context = "\n\n".join(context_parts) if context_parts else "No relevant context found in uploaded documents."
+    context, sources = _build_context(docs, MAX_CONTEXT_CHARS)
 
     chain = get_chain()
     try:
@@ -308,10 +305,11 @@ def _run_rag_pipeline(
         if "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str:
             print(f"Token limit fallback triggered: {err_str}")
             try:
+                context, sources = _build_context(docs, 2000)
                 response = chain.invoke(
                     {
                         "history": [],
-                        "context": context[:2000],
+                        "context": context,
                         "question": message,
                     }
                 )
