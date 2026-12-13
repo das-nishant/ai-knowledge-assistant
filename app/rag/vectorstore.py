@@ -1,5 +1,6 @@
 """Vector store utilities for the RAG pipeline."""
 import os
+from uuid import uuid4
 from langchain_chroma import Chroma
 
 from app.core.config import CHROMA_PERSIST_DIR
@@ -64,19 +65,26 @@ def create_vectorstore(
         if not chunk.page_content.startswith("Page "):
             chunk.page_content = header + chunk.page_content
 
-    embeddings = get_embedding_model()
-    vectorstore = Chroma.from_documents(
-        documents=chunks,
-        embedding=embeddings,
-        persist_directory=CHROMA_PERSIST_DIR,
-    )
+    vectorstore = get_vectorstore()
+    # Keep the previous index until every replacement chunk has been written.
+    old_ids = []
+    if document_id is not None:
+        old_ids = vectorstore.get(where={"document_id": int(document_id)}, include=[])["ids"]
+    new_ids = [str(uuid4()) for _ in chunks]
+    try:
+        vectorstore.add_documents(documents=chunks, ids=new_ids)
+        if old_ids:
+            vectorstore.delete(ids=old_ids)
+    except Exception:
+        vectorstore.delete(ids=new_ids)
+        raise
 
     return vectorstore
 
 
 def delete_document_vectors(document_id: int) -> bool:
     try:
-        vectorstore = get_vectorstore()
+        vectorstore = Chroma(persist_directory=CHROMA_PERSIST_DIR)
         vectorstore._collection.delete(where={"document_id": int(document_id)})
         return True
     except Exception as e:
