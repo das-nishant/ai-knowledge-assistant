@@ -1,4 +1,5 @@
 import re
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from langchain_core.messages import HumanMessage, AIMessage
@@ -294,8 +295,8 @@ def _run_rag_pipeline(
 
     context = "\n\n".join(context_parts) if context_parts else "No relevant context found in uploaded documents."
 
-    chain = get_chain()
     try:
+        chain = get_chain()
         response = chain.invoke(
             {
                 "history": history,
@@ -316,14 +317,12 @@ def _run_rag_pipeline(
                     }
                 )
             except Exception as retry_err:
-                print(f"Token limit retry failed: {retry_err}")
-                response = "The requested page context is too large for the current API rate limit. Please ask a more focused question."
-                sources = []
+                raise HTTPException(503, "Generation limit reached. Please retry later.") from retry_err
         else:
-            print(f"LLM generation error: {err_str}")
-            response = "I encountered a temporary error generating a response. Please try again."
-            sources = []
+            raise HTTPException(503, "Answer generation unavailable. Please retry.") from e
 
+    if not response or not response.strip():
+        raise HTTPException(503, "Empty answer. Please retry.")
     return response, sources
 
 
@@ -334,24 +333,13 @@ def generate_response(
     conversation_id: int | None = None,
     document_id: int | None = None,
 ):
-    if conversation_id is None:
-        title = generate_title(message)
-        conversation = create_conversation(db=db, user_id=user_id, title=title)
-    else:
-        conversation = get_conversation(db=db, conversation_id=conversation_id, user_id=user_id)
+    conversation = None
+    history = []
+    if conversation_id is not None:
+        conversation = get_conversation(db=db, conversation_id=conversation_id, user_id=user_id, lock=True)
         if conversation is None:
-            title = generate_title(message)
-            conversation = create_conversation(db=db, user_id=user_id, title=title)
-
-    previous_messages = get_messages(db=db, conversation_id=conversation.id)
-    history = _build_history(previous_messages)
-
-    save_message(
-        db=db,
-        conversation_id=conversation.id,
-        role="user",
-        content=message,
-    )
+            raise HTTPException(404, "Conversation not found")
+        history = _build_history(get_messages(db=db, conversation_id=conversation.id))
 
     response, sources = _run_rag_pipeline(
         message=message,
@@ -360,6 +348,10 @@ def generate_response(
         document_id=document_id,
     )
 
+    # Repositories flush only. The final touch commits the entire exchange.
+    if conversation is None:
+        conversation = create_conversation(db=db, user_id=user_id, title=generate_title(message))
+    save_message(db=db, conversation_id=conversation.id, role="user", content=message)
     save_message(
         db=db,
         conversation_id=conversation.id,
@@ -385,7 +377,7 @@ def regenerate_last_response(
     document_id: int | None = None,
 ) -> dict | None:
     """Regenerate the last assistant response for a conversation without duplicating the user prompt."""
-    conversation = get_conversation(db=db, conversation_id=conversation_id, user_id=user_id)
+    conversation = get_conversation(db=db, conversation_id=conversation_id, user_id=user_id, lock=True)
     if conversation is None:
         return None
 
@@ -401,10 +393,6 @@ def regenerate_last_response(
 
     last_user_msg = msgs[last_user_idx]
 
-    # Remove trailing assistant message(s) after the last user prompt
-    for trailing in msgs[last_user_idx + 1:]:
-        delete_message(db=db, message=trailing)
-
     prior_history = _build_history(msgs[:last_user_idx])
     response, sources = _run_rag_pipeline(
         message=last_user_msg.content,
@@ -412,6 +400,10 @@ def regenerate_last_response(
         user_id=user_id,
         document_id=document_id,
     )
+
+    # Remove trailing assistant message(s) after the last user prompt
+    for trailing in msgs[last_user_idx + 1:]:
+        delete_message(db=db, message=trailing)
 
     save_message(
         db=db,
