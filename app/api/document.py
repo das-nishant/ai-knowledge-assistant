@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -63,7 +64,7 @@ def process_indexing_background(
             page_count=page_count,
         )
     except Exception as e:
-        print(f"Background indexing error for document {document_id}: {e}")
+        logging.getLogger(__name__).error("Indexing failed for document %s (%s)", document_id, type(e).__name__)
         update_document_status(
             db=db,
             document_id=document_id,
@@ -197,7 +198,7 @@ def generate_document_summary(
     try:
         sample_text, total_pages = extract_summary_sample(doc.filepath, max_pages=10, max_chars=7500)
     except Exception as e:
-        print(f"Summary PDF read error for document {document_id}: {e}")
+        logging.getLogger(__name__).error("Summary PDF read failed for document %s (%s)", document_id, type(e).__name__)
         sample_text = ""
         total_pages = doc.page_count or 0
 
@@ -245,13 +246,13 @@ Provide a structured, concise response using Markdown:
                 res = llm.invoke(compact_prompt)
                 summary_text = res.content
             except Exception as retry_err:
-                print(f"Summary retry error for document {document_id}: {retry_err}")
+                logging.getLogger(__name__).error("Summary retry error for document %s (%s)", document_id, type(retry_err).__name__)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Summary request exceeded API rate limits. Please try again in a moment.",
                 )
         else:
-            print(f"Summary LLM error for document {document_id}: {e}")
+            logging.getLogger(__name__).error("Summary LLM error for document %s (%s)", document_id, type(e).__name__)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to generate summary. Please try again later.",

@@ -26,7 +26,10 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
   let session = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const pollProcessingDocument = (documentId: number, attempt = 0) => {
-    if (attempt >= MAX_POLL_ATTEMPTS) return;
+    if (attempt >= MAX_POLL_ATTEMPTS) {
+      set({ error: 'Indexing is taking longer than expected. Refresh to check progress.' });
+      return;
+    }
 
     const request = session;
     const timer = setTimeout(async () => {
