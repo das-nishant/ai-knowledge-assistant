@@ -10,8 +10,7 @@ def create_conversation(
 ) -> Conversation:
     conversation = Conversation(user_id=user_id, title=title)
     db.add(conversation)
-    db.commit()
-    db.refresh(conversation)
+    db.flush()
     return conversation
 
 
@@ -19,10 +18,13 @@ def get_conversation(
     db: Session,
     conversation_id: int,
     user_id: int | None = None,
+    *, lock: bool = False,
 ) -> Conversation | None:
     query = db.query(Conversation).filter(Conversation.id == conversation_id)
     if user_id is not None:
         query = query.filter(Conversation.user_id == user_id)
+    if lock:
+        query = query.with_for_update()
     return query.first()
 
 

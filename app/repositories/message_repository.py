@@ -18,8 +18,7 @@ def save_message(
     )
 
     db.add(message)
-    db.commit()
-    db.refresh(message)
+    db.flush()
 
     return message
 
@@ -35,7 +34,7 @@ def get_messages(db: Session, conversation_id: int):
 
 def delete_message(db: Session, message: Message) -> None:
     db.delete(message)
-    db.commit()
+    db.flush()
 
 
 def get_conversation_message_stats(
