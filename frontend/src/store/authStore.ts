@@ -1,3 +1,4 @@
+import { endSession, sessionSignal } from '../services/session';
 import { create } from 'zustand';
 import { User } from '../types';
 import { authService } from '../services/auth';
@@ -27,6 +28,7 @@ const parseStoredUser = (): User | null => {
 };
 
 const clearSessionCaches = () => {
+  endSession();
   localStorage.removeItem('token');
   localStorage.removeItem('user');
   useChatStore.getState().clearAllConversations();
@@ -55,7 +57,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: () => {
     clearSessionCaches();
-    set({ token: null, user: null, isAuthenticated: false });
+    set({ token: null, user: null, isAuthenticated: false, isLoading: false });
   },
 
   checkAuth: async () => {
@@ -64,12 +66,15 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({ isAuthenticated: false, user: null, token: null });
       return;
     }
+    const signal = sessionSignal();
     set({ isLoading: true });
     try {
       const user = await authService.getMe();
+      if (signal.aborted) return;
       localStorage.setItem('user', JSON.stringify(user));
       set({ user, isAuthenticated: true, isLoading: false });
     } catch {
+      if (signal.aborted) return;
       clearSessionCaches();
       set({ token: null, user: null, isAuthenticated: false, isLoading: false });
     }
