@@ -21,6 +21,14 @@ class LifecycleTests(unittest.TestCase):
         with patch.object(fixtures.document_api, "delete_document_vectors", side_effect=[False, True]):
             self.assertEqual(case.client.delete(url, headers=headers).status_code, 503)
             self.assertTrue(path.exists())
+            docs = case.client.get("/documents", headers=headers).json()
+            self.assertEqual(docs[0]["status"], "deleting")
+            for action in ("summary", "reindex"):
+                self.assertEqual(case.client.post(url + "/" + action, headers=headers).status_code, 409)
+            prompt = {"message": "Explain", "document_id": doc["id"]}
+            with patch.object(fixtures.chat_service, "generate_title", return_value="Example"):
+                self.assertEqual(case.client.post("/chat", json=prompt, headers=headers).status_code, 409)
+            path.unlink()  # Simulate interruption after file cleanup.
             self.assertEqual(case.client.delete(url, headers=headers).status_code, 200)
             self.assertFalse(path.exists())
 

@@ -189,6 +189,8 @@ def generate_document_summary(
     db: Session = Depends(get_db),
 ):
     doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id)
+    if doc and doc.status == "deleting":
+        raise HTTPException(409, "Deletion pending. Retry deletion.")
     if not doc or not os.path.exists(doc.filepath):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -279,6 +281,15 @@ def remove_document(
             detail="Document not found",
         )
 
+    # Commit intent before external side effects. A subsequent DELETE can resume
+    # after interruption, including after the file has already been removed.
+    if doc.status != "deleting":
+        doc.status = "deleting"
+        db.commit()
+        doc = get_document_by_id(db, document_id, current_user.id, lock=True)
+        if not doc:
+            return {"message": "Document deleted successfully", "document_id": document_id}
+
     if not delete_document_vectors(document_id=doc.id):
         raise HTTPException(503, "Vector cleanup failed. Retry deletion.")
 
@@ -287,7 +298,6 @@ def remove_document(
     except FileNotFoundError:
         pass  # A previous attempt already removed the file.
     except OSError as exc:
-        update_document_status(db, doc.id, "failed")
         raise HTTPException(503, "File cleanup failed. Retry deletion.") from exc
 
     delete_document(db=db, document_id=doc.id, user_id=current_user.id)
@@ -302,6 +312,8 @@ def reindex_document(
     db: Session = Depends(get_db),
 ):
     doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
+    if doc and doc.status == "deleting":
+        raise HTTPException(409, "Deletion pending. Retry deletion.")
     if not doc or not os.path.exists(doc.filepath):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

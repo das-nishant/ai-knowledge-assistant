@@ -10,7 +10,7 @@ export interface Document {
   filename: string;
   file_size: number;
   page_count: number;
-  status: 'indexed' | 'processing' | 'failed';
+  status: 'indexed' | 'processing' | 'failed' | 'deleting';
   uploaded_at: string;
 }
 
