@@ -23,13 +23,19 @@ const POLL_INTERVAL_MS = 2500;
 const MAX_POLL_ATTEMPTS = 24; // up to ~60s for large PDFs
 
 export const useDocumentStore = create<DocumentState>((set, get) => {
+  let session = 0;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
   const pollProcessingDocument = (documentId: number, attempt = 0) => {
     if (attempt >= MAX_POLL_ATTEMPTS) return;
 
-    setTimeout(async () => {
+    const request = session;
+    const timer = setTimeout(async () => {
+      timers.delete(timer);
       try {
         const docs = await documentService.getDocuments();
+        if (request !== session) return;
         const stats = await documentService.getStats();
+        if (request !== session) return;
         set({ documents: docs, stats });
 
         const target = docs.find((d) => d.id === documentId);
@@ -40,6 +46,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         // Stop polling silently on network/auth interruption
       }
     }, POLL_INTERVAL_MS);
+    timers.add(timer);
   };
 
   return {
@@ -52,7 +59,10 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
 
     clearError: () => set({ error: null }),
 
-    reset: () =>
+    reset: () => {
+      session++;
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
       set({
         documents: [],
         stats: null,
@@ -60,14 +70,18 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         isLoading: false,
         isUploading: false,
         error: null,
-      }),
+      });
+    },
 
     fetchDocuments: async (search?: string) => {
+      const request = session;
       set({ isLoading: true, error: null });
       try {
         const docs = await documentService.getDocuments(search);
+        if (request !== session) return;
         set({ documents: docs, isLoading: false, hasLoaded: !search });
       } catch (err: any) {
+        if (request !== session) return;
         set({
           error: err.response?.data?.detail || 'Failed to fetch documents',
           isLoading: false,
@@ -76,8 +90,10 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     fetchStats: async () => {
+      const request = session;
       try {
         const stats = await documentService.getStats();
+        if (request !== session) return;
         set({ stats });
       } catch {
         // ignore stats refresh error
@@ -85,11 +101,15 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     uploadDocument: async (file: File) => {
+      const request = session;
       set({ isUploading: true, error: null });
       try {
         const doc = await documentService.uploadDocument(file);
+        if (request !== session) return null;
         await get().fetchDocuments();
+        if (request !== session) return null;
         await get().fetchStats();
+        if (request !== session) return null;
         set({ isUploading: false, error: null });
 
         if (doc.status === 'processing') {
@@ -98,6 +118,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
 
         return doc;
       } catch (err: any) {
+        if (request !== session) return null;
         const detail = err.response?.data?.detail;
         let errorStr = 'Failed to upload document';
         if (typeof detail === 'string') {
@@ -114,8 +135,10 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     deleteDocument: async (documentId: number) => {
+      const request = session;
       try {
         await documentService.deleteDocument(documentId);
+        if (request !== session) return false;
         set((state) => ({
           documents: state.documents.filter((d) => d.id !== documentId),
         }));
@@ -123,22 +146,28 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
           useChatStore.getState().setSelectedDocumentId(null);
         }
         await get().fetchStats();
+        if (request !== session) return false;
         return true;
       } catch (err: any) {
+        if (request !== session) return false;
         set({ error: err.response?.data?.detail || 'Failed to delete document' });
         return false;
       }
     },
 
     reindexDocument: async (documentId: number) => {
+      const request = session;
       try {
         const updated = await documentService.reindexDocument(documentId);
+        if (request !== session) return false;
         set((state) => ({
           documents: state.documents.map((d) => (d.id === documentId ? updated : d)),
         }));
         await get().fetchStats();
+        if (request !== session) return false;
         return true;
       } catch (err: any) {
+        if (request !== session) return false;
         set({ error: err.response?.data?.detail || 'Failed to reindex document' });
         return false;
       }
