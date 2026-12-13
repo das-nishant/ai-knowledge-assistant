@@ -1,0 +1,32 @@
+"""Exercise the installed Chroma backend without model downloads or network calls."""
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from langchain_core.documents import Document
+from langchain_core.embeddings import DeterministicFakeEmbedding
+
+from app.rag import vectorstore
+from app.rag.retriever import retrieve_documents
+
+
+class ChromaIntegration(unittest.TestCase):
+    def test_document_and_user_filters_and_cleanup(self):
+        embeddings = DeterministicFakeEmbedding(size=32)
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(vectorstore, "CHROMA_PERSIST_DIR", folder), \
+             patch.object(vectorstore, "get_embedding_model", return_value=embeddings):
+            for user, doc_id in [(1, 10), (1, 11), (2, 12)]:
+                page = Document(page_content=f"Orchard reference {doc_id}", metadata={"page": 0})
+                vectorstore.create_vectorstore("same.pdf", user, doc_id, documents=[page])
+
+            def ids(user, doc_id=None):
+                hits = retrieve_documents("Orchard", user_id=user, document_id=doc_id)
+                return {hit.metadata["document_id"] for hit in hits}
+
+            self.assertEqual(ids(1), {10, 11})
+            self.assertEqual(ids(1, 10), {10})
+            self.assertEqual(ids(2, 10), set())
+            self.assertTrue(vectorstore.delete_document_vectors(10))
+            self.assertEqual(ids(1), {11})
+            self.assertEqual(ids(2), {12})

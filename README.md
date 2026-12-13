@@ -229,3 +229,13 @@ npm run build
 | `/conversations/{id}` | `PATCH` | Rename a conversation title |
 | `/conversations/{id}/regenerate` | `POST` | Regenerate the last assistant reply without duplicating the prompt |
 | `/conversations/{id}` | `DELETE` | Delete a single conversation |
+
+### Verifying document retrieval
+
+Run `python -m unittest discover -s tests -v` from the repository root.
+The Chroma integration test uses deterministic embeddings and a temporary database.
+
+For an optional live check, configure `GROQ_API_KEY` securely and run
+`python -m scripts.check_rag`. This may download all-MiniLM-L6-v2 from
+Hugging Face and consume Groq quota. It indexes a synthetic page in a temporary
+database and checks the generated answer and returned source. CI runs offline.
