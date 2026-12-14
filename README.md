@@ -244,5 +244,5 @@ The Chroma integration test uses deterministic embeddings and a temporary databa
 
 For an optional live check, configure `GROQ_API_KEY` securely and run
 `python -m scripts.check_rag`. This may download all-MiniLM-L6-v2 from
-Hugging Face and consume Groq quota. It indexes a synthetic page in a temporary
-database and checks the generated answer and returned source. CI runs offline.
+Hugging Face and consume Groq quota. It indexes two synthetic pages with identical filenames in a temporary
+database. It checks both answers, source IDs and the exact unrelated-question response. CI runs offline.
