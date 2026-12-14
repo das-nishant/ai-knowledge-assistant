@@ -53,3 +53,10 @@ jobs:
       - run: venv/bin/python -m unittest discover -s tests -p postgres_smoke.py -v
         env:
           DATABASE_URL: postgresql://postgres:ephemeral_ci_only@localhost:5432/assistant_test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && npm run test:browser
+        working-directory: frontend
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
