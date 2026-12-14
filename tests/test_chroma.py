@@ -18,7 +18,7 @@ class ChromaIntegration(unittest.TestCase):
              patch.object(vectorstore, "get_embedding_model", return_value=embeddings):
             for user, doc_id in [(1, 10), (1, 11), (2, 12)]:
                 page = Document(page_content=f"Orchard reference {doc_id}", metadata={"page": 0})
-                vectorstore.create_vectorstore("same.pdf", user, doc_id, documents=[page])
+                store = vectorstore.create_vectorstore("same.pdf", user, doc_id, documents=[page])
 
             def ids(user, doc_id=None):
                 hits = retrieve_documents("Orchard", user_id=user, document_id=doc_id)
@@ -27,6 +27,6 @@ class ChromaIntegration(unittest.TestCase):
             self.assertEqual(ids(1), {10, 11})
             self.assertEqual(ids(1, 10), {10})
             self.assertEqual(ids(2, 10), set())
-            self.assertTrue(vectorstore.delete_document_vectors(10))
+            self.assertTrue(vectorstore.delete_document_vectors(10, str(store._collection.id)))
             self.assertEqual(ids(1), {11})
             self.assertEqual(ids(2), {12})
