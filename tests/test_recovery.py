@@ -24,7 +24,10 @@ class RecoveryTests(unittest.TestCase):
                         filepath=str(path) if i else str(path) + ".missing", vector_collection_id="original",
                         uploaded_at=datetime.now(timezone.utc) - timedelta(minutes=0 if i == 2 else 10)))
                 db.commit()
-            cursor = document.resume_indexing(batch_size=1)
+            with self.assertLogs("uvicorn.error.assistant", level="WARNING") as logs:
+                cursor = document.resume_indexing(batch_size=1)
+            self.assertIn("index_recovery_deferred", logs.output[0])
+            self.assertNotIn(folder, logs.output[0])
             index.assert_not_called()
             document.resume_indexing(cursor)
             document.resume_indexing()
@@ -33,3 +36,11 @@ class RecoveryTests(unittest.TestCase):
             with fixtures.TestingSessionLocal() as db:
                 self.assertEqual(db.get(Document, 2).status, "indexed")
                 self.assertEqual(db.get(Document, 1).status, "processing")
+            restored = Path(str(path) + ".missing")
+            restored.touch()
+            with patch.object(Path, "is_file", side_effect=PermissionError):
+                document.resume_indexing()
+            document.resume_indexing()
+            self.assertEqual(index.call_count, 2)
+            with fixtures.TestingSessionLocal() as db:
+                self.assertEqual(db.get(Document, 1).status, "indexed")
