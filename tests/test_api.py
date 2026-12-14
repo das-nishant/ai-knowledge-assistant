@@ -154,6 +154,7 @@ class ApiIntegrationTests(unittest.TestCase):
         # Two uploads with the SAME filename do not overwrite on disk or expose filepath
         fake_pages = [LCDocument(page_content="Artificial intelligence fundamentals.", metadata={"page": 0})]
         with patch("app.api.document.load_pdf", return_value=fake_pages), \
+             patch("app.api.document.upload_collection_id", return_value="test"), \
              patch("app.api.document.create_vectorstore") as mock_vs:
             res1 = self.client.post(
                 "/documents/upload",
@@ -182,7 +183,8 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertEqual(d["page_count"], 1)
 
         # Failed PDF extraction sets status='failed' instead of fake 'indexed'
-        with patch("app.api.document.load_pdf", side_effect=RuntimeError("Encrypted PDF")):
+        with patch("app.api.document.upload_collection_id", return_value="test"), \
+             patch("app.api.document.load_pdf", side_effect=RuntimeError("Encrypted PDF")):
             res_bad = self.client.post(
                 "/documents/upload",
                 files={"file": ("locked.pdf", b"%PDF-1.4 locked", "application/pdf")},
@@ -277,6 +279,7 @@ class ApiIntegrationTests(unittest.TestCase):
 
         fake_pages = [LCDocument(page_content="Private data.", metadata={"page": 0})]
         with patch("app.api.document.load_pdf", return_value=fake_pages), \
+             patch("app.api.document.upload_collection_id", return_value="test"), \
              patch("app.api.document.create_vectorstore"):
             up_res = self.client.post(
                 "/documents/upload",
@@ -293,6 +296,7 @@ class ApiIntegrationTests(unittest.TestCase):
         headers, _ = self._register_and_auth_headers(email="sum@example.com", name="Sum User")
         fake_pages = [LCDocument(page_content="Intro content", metadata={"page": 0})]
         with patch("app.api.document.load_pdf", return_value=fake_pages), \
+             patch("app.api.document.upload_collection_id", return_value="test"), \
              patch("app.api.document.create_vectorstore"):
             up_res = self.client.post(
                 "/documents/upload",
@@ -383,7 +387,8 @@ class RagHelperTests(unittest.TestCase):
         sim_retriever = MagicMock()
         sim_retriever.invoke.return_value = [LCDocument(page_content="ok", metadata={"page": 1})]
 
-        with patch("app.rag.retriever.get_retriever", side_effect=[mmr_retriever, sim_retriever]) as mock_get:
+        with patch.object(retriever, "_keyword_exact_search", return_value=[]), \
+             patch("app.rag.retriever.get_retriever", side_effect=[mmr_retriever, sim_retriever]) as mock_get:
             docs = retriever.retrieve_documents("query", user_id=1, top_k=6, search_type="mmr")
 
         self.assertEqual(len(docs), 1)

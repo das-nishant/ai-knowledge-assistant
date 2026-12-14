@@ -1,7 +1,8 @@
 """Exercise the installed Chroma backend without model downloads or network calls."""
-import tempfile
 import unittest
 from unittest.mock import patch
+
+from chroma_fixture import temporary_chroma
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
@@ -13,7 +14,7 @@ from app.rag.retriever import retrieve_documents
 class ChromaIntegration(unittest.TestCase):
     def test_document_and_user_filters_and_cleanup(self):
         embeddings = DeterministicFakeEmbedding(size=32)
-        with tempfile.TemporaryDirectory() as folder, \
+        with temporary_chroma() as folder, \
              patch.object(vectorstore, "CHROMA_PERSIST_DIR", folder), \
              patch.object(vectorstore, "get_embedding_model", return_value=embeddings):
             for user, doc_id in [(1, 10), (1, 11), (2, 12)]:

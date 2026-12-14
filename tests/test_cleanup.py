@@ -3,6 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from chroma_fixture import temporary_chroma
+
 import test_api as fixtures
 from app.api import document
 from app.models.document import Document
@@ -38,7 +40,7 @@ class CleanupTests(unittest.TestCase):
         from app.rag import vectorstore
         fixtures.Base.metadata.drop_all(fixtures.TEST_ENGINE)
         fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
-        with TemporaryDirectory() as folder:
+        with temporary_chroma() as folder:
             root = Path(folder)
             path = root / "example.pdf"
             path.touch()
@@ -70,7 +72,7 @@ class CleanupTests(unittest.TestCase):
         from app.rag import vectorstore
         fixtures.Base.metadata.drop_all(fixtures.TEST_ENGINE)
         fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
-        with TemporaryDirectory() as folder, patch.object(vectorstore, "CHROMA_PERSIST_DIR", folder):
+        with temporary_chroma() as folder, patch.object(vectorstore, "CHROMA_PERSIST_DIR", folder):
             path = Path(folder) / "legacy.pdf"
             path.touch()
             collection = vectorstore.Chroma(persist_directory=folder)._collection

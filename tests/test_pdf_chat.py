@@ -1,8 +1,9 @@
 """Real PDF extraction, Chroma indexing, search and chat persistence, offline."""
 import io
-import tempfile
 import unittest
 from unittest.mock import patch
+
+from chroma_fixture import temporary_chroma
 
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from pypdf import PdfWriter
@@ -40,7 +41,7 @@ class PdfChatTests(unittest.TestCase):
         case.setUp()
         headers, _ = case._register_and_auth_headers()
         service = fixtures.chat_service
-        with tempfile.TemporaryDirectory() as folder, \
+        with temporary_chroma() as folder, \
              patch.object(vectorstore, "CHROMA_PERSIST_DIR", folder), \
              patch.object(vectorstore, "get_embedding_model", return_value=DeterministicFakeEmbedding(size=32)), \
              patch.object(service, "generate_title", return_value="Orchard"), \
