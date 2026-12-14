@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => server.close());
+const { useChatStore } = await server.ssrLoadModule('/src/store/chatStore.ts');
+const { chatService } = await server.ssrLoadModule('/src/services/chat.ts');
+const { useDocumentStore } = await server.ssrLoadModule('/src/store/documentStore.ts');
+const { documentService } = await server.ssrLoadModule('/src/services/documents.ts');
+const state = useChatStore.getState;
+const conversation = (id) => ({
+  id, title: String(id), messages: [{ role: 'user', content: String(id) }],
+});
+
+test('slow detail response cannot overwrite the next conversation', async () => {
+  const slow = Promise.withResolvers();
+  chatService.getConversationDetail = async (id) => id === 1 ? slow.promise : conversation(id);
+  const first = state().selectConversation(1);
+  await state().selectConversation(2);
+  slow.resolve(conversation(1));
+  await first;
+  assert.equal(state().currentTitle, '2');
+  assert.deepEqual(state().messages, conversation(2).messages);
+});
+
+test('late answer and failed regeneration cannot overwrite a different view', async () => {
+  chatService.getConversationDetail = async (id) => conversation(id);
+  const slow = Promise.withResolvers();
+  chatService.sendMessage = () => slow.promise;
+  state().startNewChat();
+  const send = state().sendMessage('old question');
+  await state().selectConversation(3);
+  slow.resolve({ conversation_id: 4, response: 'old answer' });
+  await send;
+  assert.equal(state().currentConversationId, 3);
+  assert.deepEqual(state().messages, conversation(3).messages);
+  const retry = Promise.withResolvers();
+  chatService.regenerateMessage = () => retry.promise;
+  const regenerate = state().regenerateLastMessage();
+  state().startNewChat();
+  retry.reject(new Error('failed'));
+  await regenerate;
+  assert.deepEqual(state().messages, []);
+  assert.equal(state().error, null);
+  assert.equal(state().isSending, false);
+});
+
+test('polling resumes after reload and continues beyond the former retry limit', async (t) => {
+  const docs = useDocumentStore.getState;
+  let next;
+  t.mock.method(globalThis, 'setTimeout', (callback) => { next = callback; });
+  const pending = [{ id: 1, status: 'processing' }];
+  documentService.getDocuments = async () => ({ items: pending, total: 1 });
+  documentService.getStats = async () => ({});
+  await docs().fetchDocuments();
+  for (let attempt = 0; attempt < 26; attempt++) {
+    const poll = next;
+    next = undefined;
+    await poll();
+  }
+  documentService.getDocuments = async () => ({ items: [{ id: 1, status: 'indexed' }], total: 1 });
+  const poll = next;
+  next = undefined;
+  await poll();
+  assert.equal(docs().documents[0].status, 'indexed');
+  assert.equal(next, undefined);
+  docs().reset();
+});
+
+test('loading older messages prepends the previous page and export fetches every page', async () => {
+  const calls = [];
+  chatService.getConversationDetail = async (id, offset = 0) => {
+    calls.push(offset);
+    return { id, title: 'Chat', total: 3, messages: (offset ? [1] : [2, 3]).map((id) => ({ id })) };
+  };
+  await state().selectConversation(5);
+  assert.equal(state().hasOlder, true);
+  await state().loadOlder();
+  assert.deepEqual(state().messages.map((m) => m.id), [1, 2, 3]);
+  assert.equal(state().hasOlder, false);
+  const exported = await chatService.getFullConversation(5);
+  assert.deepEqual(exported.map((m) => m.id), [1, 2, 3]);
+  assert.deepEqual(calls, [0, 2, 0, 2]);
+});
+
+test('a rejected chat turn removes only the optimistic question', async () => {
+  state().startNewChat();
+  chatService.sendMessage = async () => { throw new Error('offline'); };
+  await state().sendMessage('test');
+  assert.deepEqual(state().messages, []);
+  assert.equal(state().isSending, false);
+  assert.ok(state().error);
+});

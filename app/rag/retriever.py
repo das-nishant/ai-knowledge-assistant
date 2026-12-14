@@ -23,7 +23,7 @@ _STOPWORDS = {
 
 def build_metadata_filter(
     user_id: int | None = None,
-    document_id: int | None = None,
+    document_id: int | list[int | str] | None = None,
     page: int | None = None,
 ) -> dict:
     conditions = []
@@ -31,7 +31,19 @@ def build_metadata_filter(
         conditions.append({"page": int(page)})
     if user_id is not None:
         conditions.append({"user_id": int(user_id)})
-    if document_id is not None:
+    if isinstance(document_id, list):
+        # An empty SQL allowlist must never become an unrestricted search.
+        legacy = [v for v in document_id if isinstance(v, int)]
+        keys = [v for v in document_id if isinstance(v, str)]
+        allowed = []
+        if legacy:
+            allowed.append({"document_id": {"$in": legacy}})
+        if keys:
+            allowed.append({"index_key": {"$in": keys}})
+        if not allowed:
+            raise ValueError("Empty document scope")
+        conditions.append({"$or": allowed} if len(allowed) > 1 else allowed[0])
+    elif document_id is not None:
         conditions.append({"document_id": int(document_id)})
 
     if len(conditions) > 1:
@@ -43,7 +55,7 @@ def build_metadata_filter(
 
 def get_retriever(
     user_id: int | None = None,
-    document_id: int | None = None,
+    document_id: int | list[int | str] | None = None,
     top_k: int = 6,
     search_type: str = "mmr",
 ):
@@ -99,7 +111,7 @@ def extract_priority_keywords(query: str, max_terms: int = 3) -> list[str]:
 def _keyword_exact_search(
     query: str,
     user_id: int | None = None,
-    document_id: int | None = None,
+    document_id: int | list[int | str] | None = None,
     limit_per_term: int = 3,
 ) -> list[LCDocument]:
     """Perform exact substring lookups in ChromaDB for high-signal query terms."""
@@ -173,7 +185,7 @@ def rerank_with_rrf(
 def retrieve_documents(
     query: str,
     user_id: int | None = None,
-    document_id: int | None = None,
+    document_id: int | list[int | str] | None = None,
     top_k: int = 6,
     search_type: str = "mmr",
 ) -> list:

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.api.pagination import Pagination
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.schemas.chat import (
@@ -16,14 +17,14 @@ from app.schemas.chat import (
 )
 from app.services.chat_service import generate_response, regenerate_last_response
 from app.repositories.conversation_repository import (
-    get_conversations_by_user,
+    conversations_query,
     get_conversation,
     update_conversation_title,
     delete_conversation,
     delete_all_conversations_by_user,
 )
 from app.repositories.message_repository import (
-    get_messages,
+    messages_query,
     get_conversation_message_stats,
 )
 
@@ -108,10 +109,12 @@ def regenerate_conversation_reply(
 
 @router.get("/conversations", response_model=list[ConversationResponse])
 def list_conversations(
+    page: Pagination = Depends(),
+    search: str | None = Query(None, max_length=200),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    conversations = get_conversations_by_user(db=db, user_id=current_user.id)
+    conversations = page.fetch(conversations_query(db, current_user.id, search))
     conv_ids = [conv.id for conv in conversations]
     stats_map = get_conversation_message_stats(db=db, conversation_ids=conv_ids)
 
@@ -134,6 +137,7 @@ def list_conversations(
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetailResponse)
 def get_conversation_detail(
     conversation_id: int,
+    page: Pagination = Depends(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -144,7 +148,7 @@ def get_conversation_detail(
             detail="Conversation not found",
         )
 
-    msgs = get_messages(db=db, conversation_id=conv.id)
+    msgs = page.fetch(messages_query(db, conv.id))[::-1]
     formatted_msgs = []
     for m in msgs:
         sources = _format_sources(m.sources) if isinstance(m.sources, list) else None
@@ -185,14 +189,13 @@ def rename_conversation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
         )
-    msgs = get_messages(db=db, conversation_id=conv.id)
-    last_msg = msgs[-1].content if msgs else None
+    count, last_msg = get_conversation_message_stats(db, [conv.id])[conv.id]
     return ConversationResponse(
         id=conv.id,
         title=conv.title,
         created_at=conv.created_at,
         updated_at=conv.updated_at,
-        message_count=len(msgs),
+        message_count=count,
         last_message_preview=_format_preview(last_msg),
     )
 

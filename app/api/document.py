@@ -16,6 +16,8 @@ from app.core.config import (
     UPLOAD_DIR,
 )
 from app.core.database import get_db, SessionLocal
+from app.api.pagination import Pagination
+from app.services import document_service
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.document import Document
@@ -25,10 +27,9 @@ from app.rag.vectorstore import (
 )
 from app.repositories.document_repository import (
     create_document,
-    get_documents_by_user,
+    documents_query,
     get_document_by_id,
     delete_document,
-    update_document_status,
 )
 from app.schemas.document import DocumentResponse, DocumentStats, DocumentSummaryResponse
 
@@ -72,20 +73,7 @@ def process_indexing_background(
                 return
         pdf_docs = load_pdf(file_path)
         page_count = len(pdf_docs) if pdf_docs else 0
-        create_vectorstore(
-            file_path=file_path,
-            user_id=user_id,
-            document_id=document_id,
-            filename=filename,
-            documents=pdf_docs,
-            expected_collection=doc.vector_collection_id,
-        )
-        update_document_status(
-            db=db,
-            document_id=document_id,
-            status="indexed",
-            page_count=page_count,
-        )
+        document_service.publish_index(db, doc, pdf_docs, create_vectorstore)
     except Exception as e:
         failure("index_failed", e, document_id)
         db.rollback()
@@ -114,11 +102,12 @@ def resume_indexing(cursor: int = 0, batch_size: int = 5) -> int:
 @router.get("", response_model=list[DocumentResponse])
 @router.get("/", response_model=list[DocumentResponse])
 def get_documents(
+    page: Pagination = Depends(),
     search: str | None = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    docs = get_documents_by_user(db=db, user_id=current_user.id, search=search)
+    docs = page.fetch(documents_query(db, current_user.id, search))
     return [DocumentResponse.model_validate(d) for d in docs]
 
 
@@ -127,18 +116,7 @@ def get_stats(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    docs = get_documents_by_user(db=db, user_id=current_user.id)
-    total_docs = len(docs)
-    total_size = sum(d.file_size or 0 for d in docs)
-    total_pages = sum(d.page_count or 0 for d in docs)
-    indexed_count = sum(1 for d in docs if d.status == "indexed")
-
-    return DocumentStats(
-        total_documents=total_docs,
-        total_file_size_bytes=total_size,
-        total_pages=total_pages,
-        indexed_count=indexed_count,
-    )
+    return document_service.get_stats(db, current_user.id)
 
 
 @router.post("/upload", response_model=DocumentResponse)
@@ -396,29 +374,14 @@ def reindex_document(
     doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
     if doc and doc.status == "deleting":
         raise HTTPException(409, "Deletion pending. Retry deletion.")
+    if doc and doc.status == "processing":
+        raise HTTPException(409, "Indexing in progress.")
     if not doc or not os.path.exists(doc.filepath):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document file not found",
-        )
+        raise HTTPException(404, "Document file not found")
 
     try:
         pdf_docs = load_pdf(doc.filepath)
-        store = create_vectorstore(
-            file_path=doc.filepath,
-            user_id=current_user.id,
-            document_id=doc.id,
-            filename=doc.filename,
-            documents=pdf_docs,
-            expected_collection=doc.vector_collection_id,
-        )
-        doc.vector_collection_id = str(store._collection.id)
-        updated = update_document_status(
-            db=db,
-            document_id=doc.id,
-            status="indexed",
-            page_count=len(pdf_docs) if pdf_docs else doc.page_count,
-        )
+        updated = document_service.publish_index(db, doc, pdf_docs, create_vectorstore)
         return DocumentResponse.model_validate(updated)
     except Exception as e:
         failure("reindex_failed", e, document_id)

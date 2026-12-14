@@ -20,7 +20,7 @@ export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const { documents, stats, fetchDocuments, fetchStats, uploadDocument, isUploading } = useDocumentStore();
-  const { conversations, fetchConversations, startNewChat, selectConversation } = useChatStore();
+  const { conversations, conversationCount, fetchConversations, startNewChat, selectConversation } = useChatStore();
 
   const [dragActive, setDragActive] = useState(false);
 
@@ -108,7 +108,7 @@ export const Dashboard: React.FC = () => {
         <div className="glass-panel p-5 rounded-xl border border-slate-200 dark:border-white/10 flex items-center justify-between">
           <div>
             <p className="text-slate-500 dark:text-slate-400 text-xs font-medium uppercase tracking-wider">Active Conversations</p>
-            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{conversations.length}</h3>
+            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{conversationCount}</h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Grounded AI history</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-cyan-50 dark:bg-cyan-500/10 border border-cyan-200 dark:border-cyan-500/20 flex items-center justify-center text-cyan-600 dark:text-cyan-400">

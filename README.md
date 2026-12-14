@@ -178,17 +178,32 @@ ai-knowledge-assistant/
 
 **Backend unit & API integration tests** (uses isolated in-memory SQLite and mocked RAG/LLM calls):
 ```powershell
-.\venv\Scripts\python.exe -m unittest tests\test_api.py -v
+.\venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 **Frontend lint & production build**:
 ```powershell
 cd frontend
+node --test tests/chatStore.test.mjs
 npm run lint
 npm run build
 ```
 
 ---
+
+## Database upgrades
+
+The backend runs Alembic at startup against the configured `DATABASE_URL`.
+Use a separate development database and back up production before upgrading.
+Revision `0001` adopts existing tables and adds missing legacy columns. Revision
+`0002` adds query indexes and requires owners for conversations and documents,
+plus a conversation, role and content for each message. If a required field
+contains NULL, startup stops and identifies the column. Review those records
+and restore the correct values before retrying. Never guess ownership.
+
+From the repository root with the virtual environment activated, run
+`python -m alembic current` to inspect the version and
+`python -m alembic upgrade head` to migrate explicitly. Restore a matching backup for rollback. The baseline cannot be dropped through Alembic.
 
 ## Deployment Guide
 
@@ -211,7 +226,36 @@ during a rolling upgrade.
 
 ---
 
+### Updating an existing Railway deployment
+
+Before pushing to a branch that automatically deploys, inspect the backend service's
+[Railway volume](https://docs.railway.com/volumes) and both storage paths. Back up
+the PDFs, Chroma directory and database before changing the mount or redeploying.
+For a volume mounted at `/data`, use separate directories such as
+`UPLOAD_DIR=/data/documents` and `CHROMA_PERSIST_DIR=/data/chroma_db`.
+Changing those settings does not copy existing data. Preserve the paths stored in
+`documents.filepath` or migrate them together with the PDFs.
+
+Startup adds the nullable `documents.index_key` column and resumes interrupted
+uploads. Existing numeric vector IDs remain searchable. New uploads and reindexes
+use versioned indexes, so an older backend cannot reliably search them after rollback.
+Use one backend instance with local Chroma storage.
+
+After deployment, check `GET /health`. The `railway_storage` field reports
+`configured` when both paths are writable under the detected volume at startup.
+Investigate any other value on Railway. Confirm persistence by querying a test
+PDF and generating its summary again after a subsequent restart. A failed DELETE
+leaves the document excluded from search. Retry deletion from Documents to finish cleanup.
+
 ## API Reference
+
+List documents, conversations and conversation messages with `limit` (1 to 100,
+default 50) and `offset` (default 0). Responses keep their existing JSON shapes
+and include `X-Total-Count` after ownership and search filters. For chat detail,
+offset counts from the newest message. Each page displays oldest first.
+Both list routes support `search` by filename or conversation title.
+
+The health endpoint checks database readiness without contacting AI providers. Storage status reflects the startup probe.
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |

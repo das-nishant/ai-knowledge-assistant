@@ -1,4 +1,8 @@
 import logging
+import os
+from pathlib import Path
+from tempfile import TemporaryFile
+from app.core.config import UPLOAD_DIR, CHROMA_PERSIST_DIR
 from contextlib import asynccontextmanager
 import anyio
 from fastapi import FastAPI, Depends, Request, Response
@@ -6,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from app.core.migrations import migrate
 from sqlalchemy.orm import Session
 
@@ -17,6 +22,30 @@ from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
 from app.core.events import RequestLog
 from app.core.database import engine, get_db
+
+
+def railway_storage_status():
+    mount = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
+    if not mount:
+        return "missing" if os.getenv("RAILWAY_SERVICE_ID") else "unknown"
+    root = Path(mount).resolve()
+    try:
+        if not os.path.ismount(root):
+            # Linux bind mounts on the same filesystem can fail is_mount().
+            mounts = Path("/proc/self/mountinfo")
+            if not mounts.exists() or not any(line.split()[4] == str(root) for line in mounts.read_text().splitlines()):
+                return "unmounted"
+        for directory in (UPLOAD_DIR, CHROMA_PERSIST_DIR):
+            path = Path(directory).resolve()
+            if not path.is_relative_to(root):
+                return "outside_volume"
+            path.mkdir(parents=True, exist_ok=True)
+            with TemporaryFile(dir=path) as probe:
+                probe.write(b"test")
+                probe.flush()
+    except OSError:
+        return "unwritable"
+    return "configured"
 
 
 def _init_database():
@@ -40,7 +69,8 @@ async def _maintenance_loop(scan):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _init_database()
+    await anyio.to_thread.run_sync(_init_database)
+    app.state.railway_storage = railway_storage_status()
     async with anyio.create_task_group() as tasks:
         tasks.start_soon(_maintenance_loop, retry_pending_deletions)
         if engine.dialect.name == "postgresql":
@@ -64,7 +94,7 @@ cors_kwargs: dict = {
     "allow_credentials": not allow_wildcard,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
-    "expose_headers": ["X-Request-ID"],
+    "expose_headers": ["X-Request-ID", "X-Total-Count"],
 }
 if not allow_wildcard and ENVIRONMENT != "production":
     cors_kwargs["allow_origin_regex"] = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
@@ -78,6 +108,12 @@ async def validation_error(request: Request, exc: RequestValidationError):
     # Omit input and context, which can contain passwords and other private fields.
     details = [{key: error[key] for key in ("loc", "type", "msg")} for error in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": details})
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error(request: Request, exc: SQLAlchemyError):
+    logging.getLogger(__name__).error("Database operation failed (%s)", type(exc).__name__)
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable. Please retry."})
 
 
 @app.exception_handler(Exception)
@@ -127,7 +163,8 @@ def health(response: Response, db: Session = Depends(get_db)):
         "database": db_status,
         # Passive diagnostics only. A configured key does not prove provider access.
         "rag_engine": "unverified" if GROQ_API_KEY else "unconfigured",
-        "embedding_model": "loaded" if embeddings.model_loaded() else "not_loaded",
+        "embedding_model": embeddings.model_status(),
         "llm": "configured" if GROQ_API_KEY else "unconfigured",
+        "railway_storage": getattr(app.state, "railway_storage", "unknown"),
         "vector_database": "unchecked",
     }

@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --exclude tests/chatStore.test.mjs && node --test tests/chatStore.test.mjs",
     "test:browser": "playwright test"
   },
   "dependencies": {

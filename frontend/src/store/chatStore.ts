@@ -4,6 +4,9 @@ import { chatService } from '../services/chat';
 
 interface ChatState {
   conversations: Conversation[];
+  conversationCount: number;
+  hasOlder: boolean;
+  loadOlder: () => Promise<void>;
   currentConversationId: number | null;
   currentTitle: string | null;
   messages: Message[];
@@ -19,7 +22,7 @@ interface ChatState {
   fetchConversations: () => Promise<void>;
   selectConversation: (conversationId: number) => Promise<void>;
   startNewChat: () => void;
-  sendMessage: (prompt: string) => Promise<void>;
+  sendMessage: (prompt: string) => Promise<boolean | undefined>;
   regenerateLastMessage: () => Promise<void>;
   renameConversation: (conversationId: number, title: string) => Promise<void>;
   deleteConversation: (conversationId: number) => Promise<void>;
@@ -33,6 +36,8 @@ let session = 0;
 
 export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
+  conversationCount: 0,
+  hasOlder: false,
   currentConversationId: null,
   currentTitle: null,
   messages: [],
@@ -53,7 +58,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       const convs = await chatService.getConversations();
       if (request !== list) return;
-      set({ conversations: convs, isLoadingConversations: false });
+      set({ conversations: convs.items, conversationCount: convs.total, isLoadingConversations: false });
     } catch (err: any) {
       if (request !== list) return;
       set({
@@ -65,21 +70,41 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectConversation: async (conversationId: number) => {
     const request = ++view;
-    set({ currentConversationId: conversationId, messages: [], currentTitle: null, isSending: false, isLoadingMessages: true, failedPrompt: null, error: null });
+    set({ currentConversationId: conversationId, hasOlder: false, messages: [], currentTitle: null, isSending: false, isLoadingMessages: true, failedPrompt: null, error: null });
     try {
       const detail = await chatService.getConversationDetail(conversationId);
       if (request !== view) return;
       set({
         currentTitle: detail.title,
         messages: detail.messages,
+        hasOlder: detail.total > detail.messages.length,
         isLoadingMessages: false,
       });
     } catch (err: any) {
       if (request !== view) return;
       set({
+        currentConversationId: null,
         error: err.response?.data?.detail || 'Failed to load conversation messages',
         isLoadingMessages: false,
       });
+    }
+  },
+
+  loadOlder: async () => {
+    const { currentConversationId, messages, isSending, isLoadingMessages, hasOlder } = get();
+    if (!currentConversationId || !hasOlder || isLoadingMessages || isSending) return;
+    const request = view;
+    set({ isLoadingMessages: true });
+    try {
+      const page = await chatService.getConversationDetail(currentConversationId, messages.length);
+      if (request !== view) return;
+      const ids = new Set(messages.map((message) => message.id));
+      const earlier = page.messages.filter((message) => !ids.has(message.id));
+      const combined = [...earlier, ...messages];
+      set({ messages: combined, isLoadingMessages: false,
+        hasOlder: earlier.length > 0 && combined.length < page.total });
+    } catch {
+      if (request === view) set({ isLoadingMessages: false, error: 'Could not load earlier messages.' });
     }
   },
 
@@ -89,6 +114,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isLoadingMessages: false,
       isSending: false,
       currentConversationId: null,
+      hasOlder: false,
       currentTitle: 'New Conversation',
       messages: [],
       failedPrompt: null,
@@ -122,7 +148,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
         selectedDocumentId || undefined
       );
       if (request !== view) return;
-
       const assistantMsg: Message = {
         id: Date.now() + 1,
         role: 'assistant',
@@ -138,7 +163,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         isSending: false,
       }));
 
-      get().fetchConversations();
+      void get().fetchConversations();
+      return true;
     } catch (err: any) {
       if (request !== view) return;
       const detail = err.response?.data?.detail;
@@ -148,13 +174,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
         error: typeof detail === 'string' ? detail : 'Failed to generate AI response',
         isSending: false,
       });
+      return false;
     }
   },
 
   regenerateLastMessage: async () => {
     const request = view;
     const { currentConversationId, selectedDocumentId, messages, isSending } = get();
-    if (!currentConversationId || isSending) return;
+    if (!currentConversationId || isSending || get().isLoadingMessages) return;
 
     const lastUserIndex = [...messages].reverse().findIndex((m) => m.role === 'user');
     if (lastUserIndex === -1) return;
@@ -175,7 +202,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
         selectedDocumentId || undefined
       );
       if (request !== view) return;
-
       const assistantMsg: Message = {
         id: Date.now() + 1,
         role: 'assistant',
@@ -222,16 +248,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       await chatService.deleteConversation(conversationId);
       if (request !== session) return;
       if (get().currentConversationId === conversationId) get().startNewChat();
-      set((state) => {
-        const remaining = state.conversations.filter((c) => c.id !== conversationId);
-        const isCurrent = state.currentConversationId === conversationId;
-        return {
-          conversations: remaining,
-          currentConversationId: isCurrent ? null : state.currentConversationId,
-          messages: isCurrent ? [] : state.messages,
-          currentTitle: isCurrent ? null : state.currentTitle,
-        };
-      });
+      list++;
+      set((state) => ({
+        conversations: state.conversations.filter((c) => c.id !== conversationId),
+        conversationCount: Math.max(0, state.conversationCount - 1),
+        isLoadingConversations: false,
+      }));
     } catch (err: any) {
       if (request !== session) return;
       set({ error: err.response?.data?.detail || 'Failed to delete conversation' });
@@ -243,6 +265,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     view++;
     list++;
     set({
+      conversationCount: 0, hasOlder: false,
       conversations: [],
       isLoadingConversations: false,
       messages: [],

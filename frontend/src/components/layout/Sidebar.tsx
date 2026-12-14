@@ -22,6 +22,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
   const navigate = useNavigate();
   const {
     conversations,
+    conversationCount,
     currentConversationId,
     fetchConversations,
     selectConversation,
@@ -106,7 +107,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
             Recent Chats
           </p>
           <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 dark:text-slate-400">
-            {conversations.length}
+            {conversationCount}
           </span>
         </div>
 

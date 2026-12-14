@@ -72,6 +72,81 @@ class ApiIntegrationTests(unittest.TestCase):
         token = res.json()["access_token"]
         return {"Authorization": f"Bearer {token}"}, res.json()["user"]
 
+    def test_chat_rejects_stale_ids_and_rolls_back_failures(self):
+        from sqlalchemy.exc import SQLAlchemyError
+        from app.models import Conversation, Message
+        headers, _ = self._register_and_auth_headers()
+        other, _ = self._register_and_auth_headers(email="other@example.com")
+        with patch.object(chat_service, "get_chain") as chain, patch.object(
+            chat_service, "generate_title", return_value="Title"
+        ):
+            chain.return_value.invoke.side_effect = RuntimeError("offline")
+            self.assertEqual(self.client.post("/chat", json={"message": "Q"}, headers=headers).status_code, 503)
+            chain.return_value.invoke.side_effect = None
+            chain.return_value.invoke.return_value = "Answer"
+            with patch.object(chat_service, "touch_conversation", side_effect=SQLAlchemyError("internal")):
+                res = self.client.post("/chat", json={"message": "Q"}, headers=headers)
+                self.assertEqual(res.status_code, 503)
+                self.assertNotIn("internal", res.text)
+            with TestingSessionLocal() as db:
+                self.assertEqual(db.query(Conversation).count(), 0)
+                self.assertEqual(db.query(Message).count(), 0)
+            result = self.client.post("/chat", json={"message": "Q"}, headers=headers).json()
+            for cid in (result["conversation_id"], 999):
+                res = self.client.post("/chat", json={"message": "Q", "conversation_id": cid}, headers=other)
+                self.assertEqual(res.status_code, 404)
+            self.assertEqual(self.client.get("/conversations", headers=other).json(), [])
+            self.assertEqual(chain.return_value.invoke.call_count, 3)
+
+    def test_pagination_filters_before_count_and_preserves_message_order(self):
+        from app.models import Conversation, Message, Document
+        headers, user = self._register_and_auth_headers()
+        other, _ = self._register_and_auth_headers(email="other@example.com")
+        with TestingSessionLocal.begin() as db:
+            for i in range(3):
+                db.add(Conversation(id=i+1, user_id=user["id"], title=f"Topic {i}"))
+                db.add(Document(id=i+1, user_id=user["id"], filename=f"file{i}.pdf", filepath="test"))
+            db.flush()
+            for i in range(6):
+                db.add(Message(conversation_id=1, role="user", content=str(i)))
+        for path in ("/documents", "/conversations"):
+            response = self.client.get(path + "?limit=1&offset=1", headers=headers)
+            self.assertEqual(response.headers["x-total-count"], "3")
+            self.assertEqual([item["id"] for item in response.json()], [2])
+            self.assertEqual(self.client.get(path + "?limit=101", headers=headers).status_code, 422)
+            self.assertEqual(self.client.get(path + "?offset=-1", headers=headers).status_code, 422)
+            self.assertEqual(self.client.get(path + "?search=1", headers=headers).headers["x-total-count"], "1")
+            self.assertEqual(self.client.get(path, headers=other).headers["x-total-count"], "0")
+        detail = self.client.get("/conversations/1?limit=2&offset=2", headers=headers)
+        self.assertEqual(detail.headers["x-total-count"], "6")
+        self.assertEqual([m["content"] for m in detail.json()["messages"]], ["2", "3"])
+        self.assertEqual(self.client.get("/documents/stats", headers=headers).json()["total_documents"], 3)
+
+    def test_regeneration_preserves_original_on_provider_failure(self):
+        headers, _ = self._register_and_auth_headers()
+        chain = MagicMock()
+        chain.invoke.side_effect = ["Original", RuntimeError("413"), RuntimeError("offline")]
+        with patch.object(chat_service, "retrieve_documents", return_value=[]), patch.object(chat_service, "generate_title", return_value="Test"), patch.object(
+            chat_service, "get_chain", return_value=chain
+        ):
+            result = self.client.post("/chat", json={"message": "Question"}, headers=headers)
+            url = f"/conversations/{result.json()['conversation_id']}"
+            before = self.client.get(url, headers=headers).json()
+            self.assertEqual(self.client.post(url + "/regenerate", headers=headers).status_code, 503)
+            self.assertEqual(self.client.get(url, headers=headers).json(), before)
+
+    def test_regeneration_keeps_answer_if_retrieval_loses_sources(self):
+        headers, _ = self._register_and_auth_headers()
+        source = {"filename": "a.pdf", "page": 1, "content": "Original evidence"}
+        with patch.object(chat_service, "retrieve_documents", return_value=[]), patch.object(chat_service, "generate_title", return_value="Test"), patch.object(
+            chat_service, "_run_rag_pipeline", side_effect=[("Answer", [source]), ("No context", [])]
+        ):
+            result = self.client.post("/chat", json={"message": "Question"}, headers=headers)
+            url = f"/conversations/{result.json()['conversation_id']}"
+            before = self.client.get(url, headers=headers).json()
+            self.assertEqual(self.client.post(url + "/regenerate", headers=headers).status_code, 503)
+            self.assertEqual(self.client.get(url, headers=headers).json(), before)
+
     def test_health_and_home(self):
         res = self.client.get("/health")
         self.assertEqual(res.status_code, 200)
@@ -321,6 +396,15 @@ class ApiIntegrationTests(unittest.TestCase):
 
 
 class RagHelperTests(unittest.TestCase):
+    def test_storage_check_requires_both_paths(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, RAILWAY_VOLUME_MOUNT_PATH=root), patch.object(
+            os.path, "ismount", return_value=True
+        ), patch.object(main_app, "UPLOAD_DIR", root):
+            with patch.object(main_app, "CHROMA_PERSIST_DIR", str(Path(root).parent)):
+                self.assertEqual(main_app.railway_storage_status(), "outside_volume")
+            with patch.object(main_app, "CHROMA_PERSIST_DIR", root):
+                self.assertEqual(main_app.railway_storage_status(), "configured")
+
     def test_extract_summary_sample_distributes_across_large_pdf(self):
         from app.rag.loader import extract_summary_sample
 

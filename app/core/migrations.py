@@ -1,4 +1,7 @@
 """Transactional forward migrations. Run with python -m app.core.migrations."""
+from alembic import command
+from alembic.config import Config
+from pathlib import Path
 from sqlalchemy import inspect, text
 
 from app.core.database import Base, engine
@@ -46,6 +49,14 @@ def migrate(target):
             REVISIONS[index](conn)
             conn.execute(text("INSERT INTO assistant_migrations (revision) VALUES (:revision)"),
                          {"revision": index + 1})
+
+        # Adopt legacy databases and run Alembic under the same lock and transaction.
+        config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+        config.attributes["connection"] = conn
+        command.upgrade(config, "head")
+
+
+upgrade_database = migrate
 
 
 if __name__ == "__main__":

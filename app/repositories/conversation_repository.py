@@ -5,7 +5,7 @@ from app.models.conversation import Conversation
 
 def create_conversation(
     db: Session,
-    user_id: int | None = None,
+    user_id: int,
     title: str | None = "New Conversation",
 ) -> Conversation:
     conversation = Conversation(user_id=user_id, title=title)
@@ -28,17 +28,16 @@ def get_conversation(
     return query.first()
 
 
-def get_conversations_by_user(db: Session, user_id: int | None = None):
-    query = db.query(Conversation)
-    if user_id is not None:
-        query = query.filter(Conversation.user_id == user_id)
-    return query.order_by(Conversation.updated_at.desc()).all()
+def conversations_query(db: Session, user_id: int, search: str | None = None):
+    query = db.query(Conversation).filter_by(user_id=user_id)
+    if search:
+        query = query.filter(Conversation.title.icontains(search, autoescape=True))
+    return query.order_by(Conversation.updated_at.desc(), Conversation.id.desc())
 
 
 def touch_conversation(db: Session, conversation: Conversation) -> Conversation:
     conversation.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(conversation)
+    db.flush()
     return conversation
 
 

@@ -1,3 +1,4 @@
+import { fetchPage } from './pagination';
 import { api } from './api';
 import type { Document, DocumentStats } from '../types';
 
@@ -8,10 +9,17 @@ export interface DocumentSummary {
 }
 
 export const documentService = {
-  async getDocuments(search?: string): Promise<Document[]> {
-    const params = search ? { search } : {};
-    const response = await api.get<Document[]>('/documents', { params });
-    return response.data;
+  async getDocuments(search?: string, offset = 0, all = false) {
+    const page = await fetchPage<Document>('/documents', offset, search, all ? 100 : undefined);
+    // The chat selector needs every option even when the library spans several pages.
+    if (all) {
+      while (page.items.length < page.total) {
+        const next = await fetchPage<Document>('/documents', page.items.length, search, 100);
+        if (!next.items.length) break;
+        page.items.push(...next.items);
+      }
+    }
+    return page;
   },
 
   async getStats(): Promise<DocumentStats> {

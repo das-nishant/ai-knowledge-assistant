@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, JSON
+from sqlalchemy import Index, Column, Integer, String, Text, DateTime, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -8,16 +8,20 @@ from app.core.database import Base
 class Message(Base):
     __tablename__ = "messages"
 
+    __table_args__ = (
+        Index("ix_messages_conversation_created", "conversation_id", "created_at", "id"),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
 
     conversation_id = Column(
         Integer,
-        ForeignKey("conversations.id", ondelete="CASCADE")
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
     )
 
-    role = Column(String)
+    role = Column(String, nullable=False)
 
-    content = Column(Text)
+    content = Column(Text, nullable=False)
 
     sources = Column(JSON, nullable=True)
 

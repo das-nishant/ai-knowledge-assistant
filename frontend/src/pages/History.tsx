@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useChatStore } from '../store/chatStore';
+import { Pager } from '../components/common/Pager';
+import { PAGE_SIZE } from '../services/pagination';
+import type { Conversation } from '../types';
 import { chatService } from '../services/chat';
 import {
   History as HistoryIcon,
@@ -19,8 +22,7 @@ export const History: React.FC = () => {
   const navigate = useNavigate();
   const {
     conversations,
-    isLoadingConversations,
-    fetchConversations,
+    conversationCount,
     selectConversation,
     startNewChat,
     renameConversation,
@@ -35,13 +37,30 @@ export const History: React.FC = () => {
   const [isClearingAll, setIsClearingAll] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchConversations();
-  }, [fetchConversations]);
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [filteredConversations, setRows] = useState<Conversation[]>([]);
+  const [isLoadingConversations, setLoading] = useState(true);
 
-  const filteredConversations = conversations.filter((c) =>
-    (c.title || 'New Conversation').toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  // Keep history search and paging independent of the sidebar's recent chats.
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    chatService.getConversations(offset, searchTerm).then(({ items, total }) => {
+      if (!active) return;
+      if (!items.length && offset > 0) {
+        setOffset(Math.max(0, offset - PAGE_SIZE));
+        return;
+      }
+      setRows(items);
+      setTotal(total);
+    }).catch(() => {
+      if (active) setClearError('Could not load conversation history.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [conversations, offset, searchTerm]);
 
   const handleSelect = (id: number) => {
     selectConversation(id);
@@ -85,7 +104,7 @@ export const History: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          {conversations.length > 0 && (
+          {conversationCount > 0 && (
             <button
               onClick={() => setConfirmClearAll(true)}
               className="px-3.5 py-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/20 font-medium text-xs flex items-center gap-1.5 transition-all"
@@ -127,7 +146,8 @@ export const History: React.FC = () => {
         <input
           type="text"
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          maxLength={200}
+          onChange={(e) => { setOffset(0); setSearchTerm(e.target.value); }}
           placeholder="Search conversation history by title..."
           className="w-full bg-transparent text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 text-sm focus:outline-none"
         />
@@ -219,6 +239,8 @@ export const History: React.FC = () => {
           ))}
         </div>
       )}
+
+      <Pager offset={offset} total={total} loading={isLoadingConversations} move={setOffset} />
 
       {/* Clear All Confirmation Modal */}
       {confirmClearAll && (

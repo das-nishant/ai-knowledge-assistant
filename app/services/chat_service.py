@@ -12,6 +12,7 @@ from app.prompts.rag_prompt import rag_prompt
 from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
 from app.rag.vectorstore import get_vectorstore
 from app.models.document import Document
+from app.models import Conversation, Message
 from sqlalchemy import select
 
 from app.repositories.conversation_repository import (
@@ -21,8 +22,7 @@ from app.repositories.conversation_repository import (
 )
 from app.repositories.message_repository import (
     save_message,
-    get_messages,
-    delete_message,
+    messages_query,
 )
 
 MAX_CONTEXT_CHARS = 8000   # Context character budget for rich multi-page synthesis
@@ -191,7 +191,7 @@ def _fetch_page_docs(
     query: str,
     pages: list[int],
     user_id: int | None = None,
-    document_id: int | None = None,
+    document_id: int | list[int | str] | None = None,
     k_per_page: int = 3,
 ) -> list:
     if not pages:
@@ -210,7 +210,7 @@ def _fetch_page_docs(
             )
         return collected
     except Exception as e:
-        failure("page_search_failed", e, document_id)
+        failure("page_search_failed", e, document_id if isinstance(document_id, int) else None)
         return []
 
 
@@ -263,6 +263,16 @@ def _run_rag_pipeline(
         if status != "indexed":
             raise HTTPException(409, "Document is not ready for chat.")
 
+    scope = document_id
+    if db is not None:
+        query = select(Document.id, Document.index_key).where(
+            Document.user_id == user_id, Document.status == "indexed"
+        )
+        if document_id is not None:
+            query = query.where(Document.id == document_id)
+        scope = [key or doc_id for doc_id, key in db.execute(query)]
+        db.rollback()  # Release the read connection during retrieval.
+
     search_queries = plan_search_queries(message, history)
     primary_query = search_queries[0]
 
@@ -270,13 +280,13 @@ def _run_rag_pipeline(
         retrieve_documents(
             query=q,
             user_id=user_id,
-            document_id=document_id,
+            document_id=scope,
             top_k=6,
             search_type="mmr",
         )
-        for q in search_queries
+        for q in search_queries if scope != []
     ]
-    docs = (
+    docs = [] if not ranked_lists else (
         ranked_lists[0]
         if len(ranked_lists) == 1
         else rerank_with_rrf(ranked_lists, query=primary_query, top_k=6)
@@ -287,12 +297,12 @@ def _run_rag_pipeline(
     if not target_pages and _is_overview_query(primary_query):
         target_pages = [1, 2]
 
-    if target_pages:
+    if target_pages and scope != []:
         page_specific_docs = _fetch_page_docs(
             query=message,
             pages=target_pages,
             user_id=user_id,
-            document_id=document_id,
+            document_id=scope,
             k_per_page=3 if len(target_pages) > 1 else 4,
         )
         if page_specific_docs:
@@ -303,15 +313,18 @@ def _run_rag_pipeline(
     # Check both retrieval paths against current SQL state before generation.
     if db is not None and docs:
         candidates = {d.metadata.get("document_id") for d in docs}
-        allowed = set(db.scalars(select(Document.id).where(
+        allowed = dict(db.execute(select(Document.id, Document.index_key).where(
             Document.id.in_([i for i in candidates if isinstance(i, int)]),
             Document.user_id == user_id, Document.status == "indexed",
-        )))
+        )).all())
         if document_id is not None:
-            allowed.intersection_update({document_id})
+            allowed = {i: key for i, key in allowed.items() if i == document_id}
         docs = [d for d in docs if d.metadata.get("document_id") in allowed
-                and d.metadata.get("user_id") == user_id]
+                and d.metadata.get("user_id") == user_id
+                and d.metadata.get("index_key") == allowed[d.metadata["document_id"]]]
 
+    if db is not None:
+        db.rollback()  # Do not hold locks during inference.
     context, sources = _build_context(docs, MAX_CONTEXT_CHARS)
 
     try:
@@ -348,100 +361,76 @@ def _run_rag_pipeline(
     return response, sources
 
 
+def _lock_unchanged(db: Session, user_id: int, conversation_id: int, latest_id: int | None):
+    conversation = db.query(Conversation).filter_by(
+        id=conversation_id, user_id=user_id
+    ).with_for_update().first()
+    if not conversation:
+        raise HTTPException(404, "Conversation not found")
+    latest = messages_query(db, conversation_id).first()
+    if (latest.id if latest else None) != latest_id:
+        raise HTTPException(409, "Conversation changed. Reload before retrying.")
+    return conversation
+
+
 def generate_response(
     db: Session,
     message: str,
-    user_id: int | None = None,
+    user_id: int,
     conversation_id: int | None = None,
     document_id: int | None = None,
 ):
-    conversation = None
-    history = []
+    recent = []
     if conversation_id is not None:
-        conversation = get_conversation(db=db, conversation_id=conversation_id, user_id=user_id, lock=True)
-        if conversation is None:
+        if not get_conversation(db, conversation_id, user_id):
             raise HTTPException(404, "Conversation not found")
-        history = _build_history(get_messages(db=db, conversation_id=conversation.id))
+        recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES).all()
+    latest_id = recent[0].id if recent else None
+    history = _build_history(recent[::-1])
+    # Release the read transaction while waiting for remote inference.
+    db.rollback()
+    response, sources = _run_rag_pipeline(message, history, user_id, document_id, db=db)
+    title = generate_title(message) if conversation_id is None else None
 
-    response, sources = _run_rag_pipeline(
-        db=db,
-        message=message,
-        history=history,
-        user_id=user_id,
-        document_id=document_id,
-    )
-
-    # Repositories flush only. The final touch commits the entire exchange.
-    if conversation is None:
-        conversation = create_conversation(db=db, user_id=user_id, title=generate_title(message))
-    save_message(db=db, conversation_id=conversation.id, role="user", content=message)
-    save_message(
-        db=db,
-        conversation_id=conversation.id,
-        role="assistant",
-        content=response,
-        sources=sources,
-    )
-
-    touch_conversation(db=db, conversation=conversation)
-
-    return {
-        "response": response,
-        "conversation_id": conversation.id,
-        "title": conversation.title,
-        "sources": sources,
-    }
+    # Save the complete turn or nothing, including a new conversation.
+    with db.begin():
+        if conversation_id is None:
+            conversation = create_conversation(db, user_id, title)
+        else:
+            conversation = _lock_unchanged(db, user_id, conversation_id, latest_id)
+        save_message(db, conversation.id, "user", message)
+        save_message(db, conversation.id, "assistant", response, sources)
+        touch_conversation(db, conversation)
+        return {"response": response, "conversation_id": conversation.id,
+                "title": conversation.title, "sources": sources}
 
 
 def regenerate_last_response(
-    db: Session,
-    user_id: int,
-    conversation_id: int,
-    document_id: int | None = None,
-) -> dict | None:
-    """Regenerate the last assistant response for a conversation without duplicating the user prompt."""
-    conversation = get_conversation(db=db, conversation_id=conversation_id, user_id=user_id, lock=True)
-    if conversation is None:
+    db: Session, user_id: int, conversation_id: int, document_id: int | None = None,
+):
+    if not get_conversation(db, conversation_id, user_id):
         return None
+    recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES + 2).all()
+    prompt_idx = next((i for i, msg in enumerate(recent) if msg.role == "user"), None)
+    if prompt_idx is None:
+        raise ValueError("No recent user prompt found to regenerate.")
 
-    msgs = get_messages(db=db, conversation_id=conversation.id)
-    last_user_idx = None
-    for idx in range(len(msgs) - 1, -1, -1):
-        if msgs[idx].role == "user":
-            last_user_idx = idx
-            break
+    latest_id = recent[0].id
+    previous_ids = [msg.id for msg in recent[:prompt_idx]]
+    had_sources = any(msg.sources for msg in recent[:prompt_idx])
+    prompt = recent[prompt_idx].content
+    history = _build_history(recent[prompt_idx + 1:][::-1])
+    db.rollback()
+    response, sources = _run_rag_pipeline(prompt, history, user_id, document_id, db=db)
+    if not sources and had_sources:
+        raise HTTPException(503, "Could not retrieve supporting documents. Original answer kept.")
 
-    if last_user_idx is None:
-        raise ValueError("No user prompt found in this conversation to regenerate.")
-
-    last_user_msg = msgs[last_user_idx]
-
-    prior_history = _build_history(msgs[:last_user_idx])
-    response, sources = _run_rag_pipeline(
-        db=db,
-        message=last_user_msg.content,
-        history=prior_history,
-        user_id=user_id,
-        document_id=document_id,
-    )
-
-    # Remove trailing assistant message(s) after the last user prompt
-    for trailing in msgs[last_user_idx + 1:]:
-        delete_message(db=db, message=trailing)
-
-    save_message(
-        db=db,
-        conversation_id=conversation.id,
-        role="assistant",
-        content=response,
-        sources=sources,
-    )
-
-    touch_conversation(db=db, conversation=conversation)
-
-    return {
-        "response": response,
-        "conversation_id": conversation.id,
-        "title": conversation.title,
-        "sources": sources,
-    }
+    with db.begin():
+        conversation = _lock_unchanged(db, user_id, conversation_id, latest_id)
+        # Insert before deleting so SQLite cannot recycle the latest message ID.
+        save_message(db, conversation_id, "assistant", response, sources)
+        if previous_ids:
+            db.query(Message).filter(Message.id.in_(previous_ids)).delete(synchronize_session=False)
+        touch_conversation(db, conversation)
+        return {"response": response, "conversation_id": conversation_id,
+                "title": conversation.title, "sources": sources}

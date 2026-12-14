@@ -8,7 +8,7 @@ The first revision adopts the existing startup upgrades. PostgreSQL serializes
 workers with a transaction advisory lock. SQLite takes a write lock.
 
 Check `SELECT revision FROM assistant_migrations ORDER BY revision` for a
-continuous sequence starting at 1. Append idempotent functions to REVISIONS.
+continuous sequence starting at 1. The original baseline runs before Alembic in the same transaction. Add new revisions under `migrations/versions` and check `python -m alembic current`.
 Test fresh installs and upgrades from the previous release. Keep the current
 ORM bootstrap in mind when adding columns. A failed migration rolls back the
 transaction. For a committed incompatible change, restore the matching backup
