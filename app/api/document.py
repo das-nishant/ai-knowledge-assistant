@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ from app.models.user import User
 from app.models.document import Document
 from app.rag.loader import load_pdf, extract_summary_sample
 from app.rag.vectorstore import (
-    create_vectorstore, delete_document_vectors, legacy_collection_id, upload_collection_id,
+    collection_available, create_vectorstore, delete_document_vectors, legacy_collection_id, upload_collection_id,
 )
 from app.repositories.document_repository import (
     create_document,
@@ -44,14 +45,23 @@ def process_indexing_background(
     user_id: int,
     document_id: int,
     filename: str,
+    *, recovery: bool = False,
 ):
     """Background task to parse PDF and index vectors into ChromaDB without blocking HTTP upload."""
     db = SessionLocal()
     page_count = 0
     try:
         # Serialize with delete and reindex, including jobs queued before deletion.
-        doc = get_document_by_id(db, document_id, user_id, lock=True)
+        doc = db.query(Document).filter_by(
+            id=document_id, user_id=user_id, status="processing"
+        ).with_for_update(skip_locked=recovery).first()
         if not doc or doc.status != "processing":
+            return
+        if recovery and (
+            not doc.vector_collection_id or not Path(doc.filepath).is_file()
+            or not collection_available(doc.vector_collection_id)
+        ):
+            # Leave missing mounts pending. Never bind a legacy row to an unknown store.
             return
         pdf_docs = load_pdf(file_path)
         page_count = len(pdf_docs) if pdf_docs else 0
@@ -71,14 +81,27 @@ def process_indexing_background(
         )
     except Exception as e:
         failure("index_failed", e, document_id)
-        update_document_status(
-            db=db,
-            document_id=document_id,
-            status="failed",
-            page_count=page_count if page_count > 0 else None,
+        db.rollback()
+        # A delete or reindex may have completed while the lock was released.
+        db.query(Document).filter_by(id=document_id, user_id=user_id, status="processing").update(
+            {"status": "failed", "page_count": page_count}
         )
+        db.commit()
     finally:
         db.close()
+
+
+def resume_indexing(cursor: int = 0, batch_size: int = 5) -> int:
+    """Recover committed uploads whose in-process background task was lost."""
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+    with SessionLocal() as db:
+        jobs = db.query(Document.id, Document.user_id, Document.filepath, Document.filename).filter(
+            Document.status == "processing", Document.uploaded_at < cutoff,
+            Document.user_id.isnot(None), Document.id > cursor,
+        ).order_by(Document.id).limit(batch_size).all()
+    for job in jobs:
+        process_indexing_background(job.filepath, job.user_id, job.id, job.filename, recovery=True)
+    return jobs[-1].id if len(jobs) == batch_size else 0
 
 
 @router.get("", response_model=list[DocumentResponse])

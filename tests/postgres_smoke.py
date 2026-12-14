@@ -1,5 +1,6 @@
 """Run separately from the SQLite suite against an ephemeral PostgreSQL database."""
 import os
+from datetime import datetime, timedelta, timezone
 import secrets
 import unittest
 from unittest.mock import patch
@@ -53,6 +54,22 @@ class PostgresSmoke(unittest.TestCase):
                 document.retry_pending_deletions()
                 delete.assert_called_once()
                 self.assertFalse(path.exists())
+
+                path.touch()
+                owner.add(Document(filename=path.name, filepath=str(path),
+                    user_id=profile.json()["id"], status="processing", vector_collection_id="test",
+                    uploaded_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+                owner.commit()
+                owner.query(Document).with_for_update().one()
+                with patch.object(document, "collection_available", return_value=True), \
+                     patch.object(document, "load_pdf", return_value=[1]), \
+                     patch.object(document, "create_vectorstore") as index:
+                    document.resume_indexing()
+                    index.assert_not_called()
+                    owner.rollback()
+                    document.resume_indexing()
+                    index.assert_called_once()
+                    self.assertEqual(owner.query(Document).one().status, "indexed")
         finally:
             with admin.begin() as connection:
                 connection.execute(DropSchema(schema, cascade=True))
