@@ -115,7 +115,7 @@ def _keyword_exact_search(
         where_filter = build_metadata_filter(user_id=user_id, document_id=document_id) or None
 
         results: list[LCDocument] = []
-        seen_contents: set[str] = set()
+        seen = set()
         for kw in keywords:
             try:
                 res = collection.get(
@@ -127,14 +127,19 @@ def _keyword_exact_search(
                 docs = res.get("documents") or []
                 metas = res.get("metadatas") or []
                 for content, meta in zip(docs, metas):
-                    if content and content not in seen_contents:
-                        seen_contents.add(content)
+                    key = chunk_key(meta or {}, content)
+                    if content and key not in seen:
+                        seen.add(key)
                         results.append(LCDocument(page_content=content, metadata=meta or {}))
             except Exception:
                 continue
         return results
     except Exception:
         return []
+
+
+def chunk_key(metadata: dict, content: str) -> tuple:
+    return metadata.get("document_id"), metadata.get("filename"), metadata.get("page"), content
 
 
 def rerank_with_rrf(
@@ -145,12 +150,12 @@ def rerank_with_rrf(
 ) -> list[LCDocument]:
     """Fuse multiple retrieval lists using Reciprocal Rank Fusion + lexical term overlap."""
     query_terms = {t.lower() for t in extract_priority_keywords(query, max_terms=6)}
-    scores: dict[str, float] = {}
-    doc_by_key: dict[str, LCDocument] = {}
+    scores: dict[tuple, float] = {}
+    doc_by_key: dict[tuple, LCDocument] = {}
 
     for doc_list in ranked_lists:
         for rank, doc in enumerate(doc_list):
-            key = f"{doc.metadata.get('filename', '')}:{doc.metadata.get('page', '')}:{doc.page_content[:160]}"
+            key = chunk_key(doc.metadata, doc.page_content)
             doc_by_key.setdefault(key, doc)
             scores[key] = scores.get(key, 0.0) + 1.0 / (rrf_k + rank + 1)
 

@@ -9,7 +9,7 @@ from langchain_core.output_parsers import StrOutputParser
 from app.core.events import failure
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
-from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter
+from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
 from app.rag.vectorstore import get_vectorstore
 from app.models.document import Document
 from sqlalchemy import select
@@ -222,11 +222,13 @@ def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
     for doc in docs:
         filename = doc.metadata.get("filename", "Document")
         page = doc.metadata.get("page")
-        key = (doc.metadata.get("document_id"), filename, page, doc.page_content)
+        key = chunk_key(doc.metadata, doc.page_content)
         if key in seen:
             continue
         seen.add(key)
-        header = f"[Source: {filename}, Page: {page if page is not None else 'N/A'}]\n"
+        source_id = doc.metadata.get("document_id")
+        label = f"{filename} (#{source_id})" if source_id is not None else filename
+        header = f"[Source: {label}, Page: {page if page is not None else 'N/A'}]\n"
         available = budget - len(header) - (2 if parts else 0)
         if available <= 0:
             break
@@ -235,6 +237,7 @@ def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
             continue
         parts.append(header + excerpt)
         sources.append({
+            "document_id": source_id,
             "filename": filename,
             "page": page,
             "content": excerpt[:500] + ("..." if len(excerpt) > 500 else ""),
@@ -293,15 +296,9 @@ def _run_rag_pipeline(
             k_per_page=3 if len(target_pages) > 1 else 4,
         )
         if page_specific_docs:
-            existing_keys = {
-                (d.metadata.get("filename"), d.metadata.get("page"), d.page_content[:160])
-                for d in docs
-            }
-            extra_docs = [
-                pd for pd in page_specific_docs
-                if (pd.metadata.get("filename"), pd.metadata.get("page"), pd.page_content[:160]) not in existing_keys
-            ]
-            docs = extra_docs + docs
+            # Prioritize requested pages even when semantic search returned them last.
+            # _build_context deduplicates by full chunk identity within the budget.
+            docs = page_specific_docs + docs
 
     # Check both retrieval paths against current SQL state before generation.
     if db is not None and docs:

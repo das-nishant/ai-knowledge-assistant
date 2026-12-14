@@ -35,6 +35,7 @@ def _format_sources(raw_sources: list[dict] | None) -> list[CitationSource]:
         return []
     return [
         CitationSource(
+            document_id=s.get("document_id"),
             filename=s["filename"],
             page=s.get("page"),
             content=s["content"],

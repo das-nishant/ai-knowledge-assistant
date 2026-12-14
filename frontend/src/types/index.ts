@@ -22,6 +22,7 @@ export interface DocumentStats {
 }
 
 export interface CitationSource {
+  document_id?: number | null;
   filename: string;
   page?: number;
   content: string;
