@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import anyio
 from fastapi import FastAPI, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
@@ -20,8 +20,13 @@ def _init_database():
     """Create missing tables and auto-sync schema columns on app startup."""
     try:
         Base.metadata.create_all(bind=engine)
+        if engine.dialect.name == "sqlite":
+            if "vector_collection_id" not in {c["name"] for c in inspect(engine).get_columns("documents")}:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE documents ADD COLUMN vector_collection_id VARCHAR"))
         if engine.dialect.name == "postgresql":
             with engine.connect() as conn:
+                conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS vector_collection_id VARCHAR"))
                 conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
                 conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT 0;'))
                 conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS page_count INTEGER DEFAULT 0;'))

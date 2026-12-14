@@ -2,6 +2,7 @@ import logging
 import os
 from pathlib import Path
 from uuid import uuid4
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from langchain_groq import ChatGroq
@@ -17,7 +18,9 @@ from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.document import Document
 from app.rag.loader import load_pdf, extract_summary_sample
-from app.rag.vectorstore import create_vectorstore, delete_document_vectors
+from app.rag.vectorstore import (
+    create_vectorstore, delete_document_vectors, legacy_collection_id, upload_collection_id,
+)
 from app.repositories.document_repository import (
     create_document,
     get_documents_by_user,
@@ -57,6 +60,7 @@ def process_indexing_background(
             document_id=document_id,
             filename=filename,
             documents=pdf_docs,
+            expected_collection=doc.vector_collection_id,
         )
         update_document_status(
             db=db,
@@ -161,7 +165,14 @@ async def upload_document(
             detail="Uploaded file is empty (0 bytes).",
         )
 
+    try:
+        collection_id = await run_in_threadpool(upload_collection_id)
+    except Exception as exc:
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(503, "Document storage unavailable.") from exc
+
     document = create_document(
+        vector_collection_id=collection_id,
         db=db,
         filename=clean_filename,
         filepath=str(file_path),
@@ -297,7 +308,20 @@ def remove_document(
 
 def _finish_deletion(db: Session, doc: Document):
     """Called only while holding the pending document row lock."""
-    if not delete_document_vectors(document_id=doc.id):
+    if not Path(doc.filepath).parent.is_dir():
+        raise HTTPException(503, "Upload storage unavailable. Retry deletion.")
+    if not doc.vector_collection_id:
+        try:
+            doc.vector_collection_id = legacy_collection_id(doc.id, doc.user_id, doc.filepath)
+        except Exception as exc:
+            raise HTTPException(503, "Cannot verify vector storage. Retry deletion.") from exc
+        # Persist the identity before removing the only evidence in Chroma.
+        document_id = doc.id
+        db.commit()
+        doc = db.query(Document).filter_by(id=document_id, status="deleting").with_for_update().first()
+        if doc is None:
+            return
+    if not delete_document_vectors(doc.id, doc.vector_collection_id):
         raise HTTPException(503, "Vector cleanup failed. Retry deletion.")
 
     try:
@@ -350,13 +374,15 @@ def reindex_document(
 
     try:
         pdf_docs = load_pdf(doc.filepath)
-        create_vectorstore(
+        store = create_vectorstore(
             file_path=doc.filepath,
             user_id=current_user.id,
             document_id=doc.id,
             filename=doc.filename,
             documents=pdf_docs,
+            expected_collection=doc.vector_collection_id,
         )
+        doc.vector_collection_id = str(store._collection.id)
         updated = update_document_status(
             db=db,
             document_id=doc.id,

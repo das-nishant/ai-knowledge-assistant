@@ -14,6 +14,7 @@ class Document(Base):
     filepath = Column(String, nullable=False)
     file_size = Column(Integer, nullable=True, default=0)
     page_count = Column(Integer, nullable=True, default=0)
+    vector_collection_id = Column(String, nullable=True)
     status = Column(String, default="indexed")
     uploaded_at = Column(
         DateTime(timezone=True),
