@@ -1,12 +1,21 @@
 import re
-from langchain_community.document_loaders import PyPDFLoader
+from langchain_core.documents import Document
 from pypdf import PdfReader
 
 
 def load_pdf(file_path: str):
     """Load all pages of a PDF file and return LangChain Documents."""
-    loader = PyPDFLoader(file_path)
-    return loader.load()
+    # Preserve blank pages so the vector store converts physical page indexes
+    # to the correct one-based citation numbers.
+    with open(file_path, "rb") as stream:
+        reader = PdfReader(stream)
+        return [
+            Document(
+                page_content=page.extract_text() or "",
+                metadata={"source": str(file_path), "page": index, "total_pages": len(reader.pages)},
+            )
+            for index, page in enumerate(reader.pages)
+        ]
 
 
 def _clean_page_text(text: str) -> str:
