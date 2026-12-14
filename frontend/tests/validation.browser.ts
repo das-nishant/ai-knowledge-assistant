@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('registration survives a FastAPI validation error and allows a correction', async ({ page }) => {
   await page.goto('/register');
   const name = page.getByPlaceholder('Alex Mercer');
   await name.fill('  ');
-  await page.locator('input[type=email]').fill('validation@example.com');
+  await page.locator('input[type=email]').fill(randomUUID() + '@example.com');
   const passwords = page.locator('input[type=password]');
   await passwords.first().fill('example123');
   await passwords.last().fill('example123');
