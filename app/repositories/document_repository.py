@@ -29,13 +29,13 @@ def create_document(
     return document
 
 
-def get_documents_by_user(db: Session, user_id: int | None = None, search: str | None = None):
+def documents_query(db: Session, user_id: int | None = None, search: str | None = None):
     query = db.query(Document)
     if user_id is not None:
         query = query.filter(Document.user_id == user_id)
     if search:
-        query = query.filter(Document.filename.ilike(f"%{search}%"))
-    return query.order_by(Document.uploaded_at.desc()).all()
+        query = query.filter(Document.filename.icontains(search, autoescape=True))
+    return query.order_by(Document.uploaded_at.desc(), Document.id.desc())
 
 
 def get_document_by_id(db: Session, document_id: int, user_id: int | None = None, *, lock: bool = False) -> Document | None:
@@ -54,19 +54,3 @@ def delete_document(db: Session, document_id: int, user_id: int | None = None) -
         db.commit()
         return True
     return False
-
-
-def update_document_status(
-    db: Session,
-    document_id: int,
-    status: str,
-    page_count: int | None = None,
-) -> Document | None:
-    doc = db.query(Document).filter(Document.id == document_id).first()
-    if doc:
-        doc.status = status
-        if page_count is not None:
-            doc.page_count = page_count
-        db.commit()
-        db.refresh(doc)
-    return doc

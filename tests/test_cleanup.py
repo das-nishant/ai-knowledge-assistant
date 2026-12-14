@@ -21,7 +21,7 @@ class CleanupTests(unittest.TestCase):
             with fixtures.TestingSessionLocal() as db:
                 for i, path in enumerate(paths):
                     path.touch()
-                    db.add(Document(id=i+1, vector_collection_id="test", filename=path.name, filepath=str(path),
+                    db.add(Document(id=i+1, user_id=1, vector_collection_id="test", filename=path.name, filepath=str(path),
                                     status="indexed" if i == 1 else "deleting"))
                 db.commit()
             cursor = document.retry_pending_deletions(batch_size=1)

@@ -1,5 +1,6 @@
+import { fetchPage } from './pagination';
 import { api } from './api';
-import { Conversation, ConversationDetail, CitationSource } from '../types';
+import type { Conversation, ConversationDetail, CitationSource } from '../types';
 
 export interface ChatResponsePayload {
   response: string;
@@ -22,14 +23,25 @@ export const chatService = {
     return response.data;
   },
 
-  async getConversations(): Promise<Conversation[]> {
-    const response = await api.get<Conversation[]>('/conversations');
-    return response.data;
+  getConversations(offset = 0, search = '') {
+    return fetchPage<Conversation>('/conversations', offset, search);
   },
 
-  async getConversationDetail(conversationId: number): Promise<ConversationDetail> {
-    const response = await api.get<ConversationDetail>(`/conversations/${conversationId}`);
-    return response.data;
+  async getConversationDetail(conversationId: number, offset = 0) {
+    const { data, headers } = await api.get<ConversationDetail>(`/conversations/${conversationId}`, {
+      params: { limit: 50, offset },
+    });
+    return { ...data, total: Number(headers['x-total-count'] ?? data.messages.length) };
+  },
+
+  async getFullConversation(conversationId: number) {
+    const detail = await this.getConversationDetail(conversationId);
+    while (detail.messages.length < detail.total) {
+      const older = await this.getConversationDetail(conversationId, detail.messages.length);
+      if (!older.messages.length) break;
+      detail.messages.unshift(...older.messages);
+    }
+    return detail.messages;
   },
 
   async renameConversation(conversationId: number, title: string): Promise<Conversation> {

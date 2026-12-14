@@ -12,7 +12,7 @@ test('search stays local and late summaries cannot overwrite the active PDF', as
     const url = new URL(route.request().url());
     if (url.pathname === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });
     if (url.pathname === '/documents') {
-      if (url.search) searches.push(url.search);
+      if (url.searchParams.has("search")) searches.push(url.search);
       return route.fulfill({ json: docs });
     }
     if (url.pathname.endsWith('/summary')) {

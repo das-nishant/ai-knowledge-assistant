@@ -23,18 +23,10 @@ def save_message(
     return message
 
 
-def get_messages(db: Session, conversation_id: int):
-    return (
-        db.query(Message)
-        .filter(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at.asc(), Message.id.asc())
-        .all()
+def messages_query(db: Session, conversation_id: int):
+    return db.query(Message).filter_by(conversation_id=conversation_id).order_by(
+        Message.created_at.desc(), Message.id.desc()
     )
-
-
-def delete_message(db: Session, message: Message) -> None:
-    db.delete(message)
-    db.flush()
 
 
 def get_conversation_message_stats(

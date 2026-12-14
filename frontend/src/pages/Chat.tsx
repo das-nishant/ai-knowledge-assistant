@@ -1,3 +1,4 @@
+import { chatService } from '../services/chat';
 import React, { useState, useEffect, useRef } from 'react';
 import 'highlight.js/styles/atom-one-dark.css';
 
@@ -30,6 +31,8 @@ function sourceLabel(source: CitationSource) {
 export const Chat: React.FC = () => {
   const {
     messages,
+    loadOlder,
+    hasOlder,
     currentTitle,
     currentConversationId,
     selectedDocumentId,
@@ -57,7 +60,7 @@ export const Chat: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetchDocuments();
+    fetchDocuments(undefined, 0, true);
   }, [fetchDocuments]);
 
   useEffect(() => {
@@ -70,9 +73,15 @@ export const Chat: React.FC = () => {
     }
   }, [documents, hasLoadedDocuments, selectedDocumentId, setSelectedDocumentId]);
 
+  const latestMessageId = messages.at(-1)?.id;
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isSending]);
+  }, [latestMessageId, isSending]);
+
+  useEffect(() => {
+    setActiveCitation(null);
+    setIsRenaming(false);
+  }, [currentConversationId]);
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -80,7 +89,8 @@ export const Chat: React.FC = () => {
 
     const prompt = inputPrompt;
     setInputPrompt('');
-    await sendMessage(prompt);
+    const sent = await sendMessage(prompt);
+    if (sent === false) setInputPrompt((draft) => draft || prompt);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -103,14 +113,23 @@ export const Chat: React.FC = () => {
     }
   };
 
-  const exportChatToMarkdown = () => {
+  const exportChatToMarkdown = async () => {
     if (messages.length === 0) return;
     let mdContent = `# AI Knowledge Assistant Chat Export\n**Title:** ${currentTitle || 'Conversation'}\n**Date:** ${new Date().toLocaleString()}\n\n---\n\n`;
-    messages.forEach((msg) => {
+    let exported = messages;
+    if (hasOlder && currentConversationId) {
+      try {
+        exported = await chatService.getFullConversation(currentConversationId);
+      } catch {
+        useChatStore.setState({ error: 'Could not download the complete conversation.' });
+        return;
+      }
+    }
+    exported.forEach((msg) => {
       const role = msg.role === 'user' ? '👤 User' : '🤖 AI Assistant';
       mdContent += `### ${role}\n${msg.content}\n\n`;
       if (msg.sources && msg.sources.length > 0) {
-        mdContent += `*Sources Cited:*\n`;
+        mdContent += `*Retrieved Sources:*\n`;
         msg.sources.forEach((src) => {
           mdContent += `- ${sourceLabel(src)} (Page ${src.page || 'N/A'})\n`;
         });
@@ -202,7 +221,7 @@ export const Chat: React.FC = () => {
                 All Knowledge Base PDFs
               </option>
               {documents.filter((doc) => doc.status !== 'deleting').map((doc) => (
-                <option key={doc.id} value={doc.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                <option disabled={doc.status !== 'indexed'} key={doc.id} value={doc.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                   📄 {doc.filename} (#{doc.id})
                 </option>
               ))}
@@ -232,6 +251,12 @@ export const Chat: React.FC = () => {
 
       {/* Messages Scrollable Container */}
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+        {hasOlder && (
+          <button onClick={loadOlder} disabled={isLoadingMessages || isSending}
+            className="block mx-auto text-sm text-cyan-700 dark:text-cyan-300 disabled:opacity-50">
+            {isLoadingMessages ? 'Loading...' : 'Load earlier messages'}
+          </button>
+        )}
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto p-6 space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-600/20 border border-indigo-200 dark:border-indigo-400/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shadow-xl shadow-indigo-500/15">
@@ -387,7 +412,7 @@ export const Chat: React.FC = () => {
                 type="button"
                 className="shrink-0 underline"
                 onClick={() => {
-                  setInputPrompt((draft) => draft ? failedPrompt + '\n' + draft : failedPrompt);
+                  setInputPrompt((draft) => draft && draft !== failedPrompt ? failedPrompt + '\n' + draft : failedPrompt);
                   clearError();
                 }}
               >

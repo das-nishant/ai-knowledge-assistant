@@ -44,7 +44,7 @@ class PostgresSmoke(unittest.TestCase):
                 path = Path(folder) / "pending.pdf"
                 path.touch()
                 owner.add(Document(filename=path.name, filepath=str(path),
-                                   status="deleting", vector_collection_id="test"))
+                                   user_id=profile.json()["id"], status="deleting", vector_collection_id="test"))
                 owner.commit()
                 owner.query(Document).with_for_update().one()
                 document.retry_pending_deletions()

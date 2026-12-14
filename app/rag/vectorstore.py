@@ -31,6 +31,8 @@ def create_vectorstore(
     filename: str | None = None,
     documents: list | None = None,
     expected_collection: str | None = None,
+    index_key: str | None = None,
+    retire_after_commit: list[str] | None = None,
 ):
     clean_filename = filename or os.path.basename(file_path)
 
@@ -58,6 +60,9 @@ def create_vectorstore(
         if document_id is not None:
             chunk.metadata["document_id"] = int(document_id)
 
+        if index_key:
+            chunk.metadata["index_key"] = index_key
+
         page_num = 1
         if "page" in chunk.metadata:
             try:
@@ -83,7 +88,9 @@ def create_vectorstore(
     new_ids = [str(uuid4()) for _ in chunks]
     try:
         vectorstore.add_documents(documents=chunks, ids=new_ids)
-        if old_ids:
+        if retire_after_commit is not None:
+            retire_after_commit.extend(old_ids)
+        elif old_ids:
             vectorstore.delete(ids=old_ids)
     except Exception:
         vectorstore.delete(ids=new_ids)

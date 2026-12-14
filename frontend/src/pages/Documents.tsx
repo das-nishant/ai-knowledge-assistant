@@ -1,3 +1,5 @@
+import { Pager } from '../components/common/Pager';
+import { PAGE_SIZE } from '../services/pagination';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -26,6 +28,8 @@ export const Documents: React.FC = () => {
   const navigate = useNavigate();
   const {
     documents,
+    offset,
+    total,
     stats,
     isLoading,
     isUploading,
@@ -44,7 +48,8 @@ export const Documents: React.FC = () => {
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Filter the complete shared list so polling never replaces search results.
+  // Search locally for a single page and query the server for larger libraries.
+  const serverSearch = useRef(false);
   const query = searchTerm.trim().toLowerCase();
   const visibleDocuments = documents.filter(doc => doc.filename.toLowerCase().includes(query));
 
@@ -62,7 +67,12 @@ export const Documents: React.FC = () => {
   }, [fetchDocuments, fetchStats]);
 
   const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchTerm(e.target.value);
+    const value = e.target.value;
+    setSearchTerm(value);
+    if (serverSearch.current || total > PAGE_SIZE || isLoading) {
+      serverSearch.current = Boolean(value.trim());
+      void fetchDocuments(value.trim());
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -182,7 +192,7 @@ export const Documents: React.FC = () => {
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-          <button onClick={() => { fetchDocuments(); fetchStats(); }}>
+          <button onClick={() => { fetchDocuments(searchTerm.trim(), offset); fetchStats(); }}>
             Refresh
           </button>
           <button onClick={clearError} className="p-1 hover:text-slate-900 dark:hover:text-white">
@@ -288,7 +298,7 @@ export const Documents: React.FC = () => {
                         ) : (
                           <AlertCircle className="w-3 h-3" />
                         )}
-                        {doc.status}
+                        {doc.status === 'deleting' ? 'Retry deletion' : doc.status}
                       </span>
                     </td>
                     <td className="p-4 text-slate-500 dark:text-slate-400">
@@ -343,6 +353,9 @@ export const Documents: React.FC = () => {
           </div>
         )}
       </div>
+
+      <Pager offset={offset} total={total} loading={isLoading}
+        move={(next) => fetchDocuments(searchTerm.trim(), next)} />
 
       {/* Delete Confirmation Modal */}
       {deleteConfirmId && (
