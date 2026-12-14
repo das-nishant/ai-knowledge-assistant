@@ -5,7 +5,8 @@ from fastapi import FastAPI, Depends, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import inspect, text
+from sqlalchemy import text
+from app.core.migrations import migrate
 from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
@@ -15,33 +16,13 @@ from app.api.document import router as document_router, retry_pending_deletions,
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
 from app.core.events import RequestLog
-from app.core.database import Base, engine, get_db
-import app.models  # noqa: F401 — ensure all ORM models are registered on Base
+from app.core.database import engine, get_db
 
 
 def _init_database():
     """Create missing tables and auto-sync schema columns on app startup."""
     try:
-        Base.metadata.create_all(bind=engine)
-        if engine.dialect.name == "sqlite":
-            if "session_version" not in {c["name"] for c in inspect(engine).get_columns("users")}:
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0"))
-            if "vector_collection_id" not in {c["name"] for c in inspect(engine).get_columns("documents")}:
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE documents ADD COLUMN vector_collection_id VARCHAR"))
-        if engine.dialect.name == "postgresql":
-            with engine.connect() as conn:
-                conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0"))
-                conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS vector_collection_id VARCHAR"))
-                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
-                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT 0;'))
-                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS page_count INTEGER DEFAULT 0;'))
-                conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT \'indexed\';'))
-                conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
-                conn.execute(text('ALTER TABLE conversations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();'))
-                conn.execute(text('ALTER TABLE messages ADD COLUMN IF NOT EXISTS sources JSON;'))
-                conn.commit()
+        migrate(engine)
     except Exception:
         logging.getLogger(__name__).exception("Database initialization failed")
         raise
