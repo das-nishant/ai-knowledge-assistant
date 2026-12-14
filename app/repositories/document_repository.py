@@ -10,6 +10,7 @@ def create_document(
     file_size: int = 0,
     page_count: int = 0,
     status: str = "indexed",
+    vector_collection_id: str | None = None,
 ) -> Document:
     document = Document(
         filename=filename,
@@ -18,6 +19,7 @@ def create_document(
         file_size=file_size,
         page_count=page_count,
         status=status,
+        vector_collection_id=vector_collection_id,
     )
 
     db.add(document)

@@ -2,6 +2,9 @@
 import os
 import secrets
 import unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -30,6 +33,26 @@ class PostgresSmoke(unittest.TestCase):
                 token = registration.json()["access_token"]
                 profile = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
                 self.assertEqual(profile.json()["email"], "test@example.com")
+
+            # Use independent connections after stopping the periodic worker.
+            from app.api import document
+            from app.models.document import Document
+            with TemporaryDirectory() as folder, patch.object(
+                document, "delete_document_vectors", return_value=True
+            ) as delete, document.SessionLocal() as owner:
+                path = Path(folder) / "pending.pdf"
+                path.touch()
+                owner.add(Document(filename=path.name, filepath=str(path),
+                                   status="deleting", vector_collection_id="test"))
+                owner.commit()
+                owner.query(Document).with_for_update().one()
+                document.retry_pending_deletions()
+                delete.assert_not_called()
+                self.assertTrue(path.exists())
+                owner.rollback()
+                document.retry_pending_deletions()
+                delete.assert_called_once()
+                self.assertFalse(path.exists())
         finally:
             with admin.begin() as connection:
                 connection.execute(DropSchema(schema, cascade=True))
