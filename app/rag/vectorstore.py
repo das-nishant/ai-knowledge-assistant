@@ -101,6 +101,15 @@ def _existing_collection():
     )._collection
 
 
+def collection_available(expected_id: str) -> bool:
+    """An unattended retry must never initialize a replacement store."""
+    try:
+        return str(_existing_collection().id) == expected_id
+    except Exception as exc:
+        failure("index_storage_unavailable", exc)
+        return False
+
+
 def legacy_collection_id(document_id: int, user_id: int, filepath: str) -> str:
     """Require evidence of ownership before binding a pre-migration document."""
     collection = _existing_collection()
