@@ -1,7 +1,8 @@
 import logging
 from contextlib import asynccontextmanager
 import anyio
-from fastapi import FastAPI, Depends, Response
+from fastapi import FastAPI, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from app.api.document import router as document_router, retry_pending_deletions
 
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
+from app.core.events import RequestLog
 from app.core.database import Base, engine, get_db
 import app.models  # noqa: F401 — ensure all ORM models are registered on Base
 
@@ -74,11 +76,25 @@ cors_kwargs: dict = {
     "allow_credentials": not allow_wildcard,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
+    "expose_headers": ["X-Request-ID"],
 }
 if not allow_wildcard and ENVIRONMENT != "production":
     cors_kwargs["allow_origin_regex"] = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
+app.add_middleware(RequestLog)
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    response = JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers={"X-Request-ID": request.state.request_id},
+    )
+    # The outer server error handler runs after the normal CORS layer unwinds.
+    return CORSMiddleware(response, **cors_kwargs)
+
 
 # Register Routers
 app.include_router(auth_router)

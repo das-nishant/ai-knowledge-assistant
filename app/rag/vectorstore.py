@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 from langchain_chroma import Chroma
 
+from app.core.events import failure
 from app.core.config import CHROMA_PERSIST_DIR
 from app.rag.loader import load_pdf
 from app.rag.splitter import split_documents
@@ -121,5 +122,5 @@ def delete_document_vectors(document_id: int, expected_collection: str) -> bool:
         collection.delete(where=where)
         return not collection.get(where=where, limit=1, include=[])["ids"]
     except Exception as e:
-        print(f"Error deleting vectors for document {document_id}: {e}")
+        failure("vector_delete_failed", e, document_id)
         return False

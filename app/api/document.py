@@ -7,6 +7,7 @@ from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, 
 from sqlalchemy.orm import Session
 from langchain_groq import ChatGroq
 
+from app.core.events import failure
 from app.core.config import (
     GROQ_API_KEY,
     GROQ_MODEL,
@@ -69,7 +70,7 @@ def process_indexing_background(
             page_count=page_count,
         )
     except Exception as e:
-        logging.getLogger(__name__).error("Indexing failed for document %s (%s)", document_id, type(e).__name__)
+        failure("index_failed", e, document_id)
         update_document_status(
             db=db,
             document_id=document_id,
@@ -212,7 +213,7 @@ def generate_document_summary(
     try:
         sample_text, total_pages = extract_summary_sample(doc.filepath, max_pages=10, max_chars=7500)
     except Exception as e:
-        logging.getLogger(__name__).error("Summary PDF read failed for document %s (%s)", document_id, type(e).__name__)
+        failure("summary_read_failed", e, document_id)
         sample_text = ""
         total_pages = doc.page_count or 0
 
@@ -260,13 +261,13 @@ Provide a structured, concise response using Markdown:
                 res = llm.invoke(compact_prompt)
                 summary_text = res.content
             except Exception as retry_err:
-                logging.getLogger(__name__).error("Summary retry error for document %s (%s)", document_id, type(retry_err).__name__)
+                failure("summary_retry_failed", retry_err, document_id)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Summary request exceeded API rate limits. Please try again in a moment.",
                 )
         else:
-            logging.getLogger(__name__).error("Summary LLM error for document %s (%s)", document_id, type(e).__name__)
+            failure("summary_failed", e, document_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to generate summary. Please try again later.",
@@ -391,7 +392,7 @@ def reindex_document(
         )
         return DocumentResponse.model_validate(updated)
     except Exception as e:
-        print(f"Reindex error for document {document_id}: {e}")
+        failure("reindex_failed", e, document_id)
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

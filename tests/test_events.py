@@ -1,0 +1,52 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from app.core.events import logger
+import test_api
+
+
+class EventTests(unittest.TestCase):
+    def test_request_correlation_without_sensitive_payloads(self):
+        case = test_api.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, _ = case._register_and_auth_headers()
+        service = test_api.chat_service
+        with self.assertLogs(logger, "INFO") as captured, \
+             patch.object(service, "retrieve_documents", return_value=[]), \
+             patch.object(service, "get_chain", side_effect=RuntimeError("private-provider-detail")):
+            result = case.client.post("/chat?q=private-query", headers=headers,
+                                      json={"message": "private-prompt"})
+            other = case.client.get("/live")
+        self.assertEqual(result.status_code, 503)
+        self.assertNotEqual(result.headers["x-request-id"], other.headers["x-request-id"])
+        events = [json.loads(record.getMessage()) for record in captured.records]
+        related = [entry for entry in events if entry["request_id"] == result.headers["x-request-id"]]
+        self.assertEqual([e["event"] for e in related], ["generation_failed", "http_request"])
+        self.assertEqual(related[-1]["route"], "/chat")
+        self.assertEqual(related[-1]["status"], 503)
+        self.assertNotIn("private-", str(events))
+        self.assertNotIn(headers["Authorization"], str(events))
+
+    def test_unhandled_error_keeps_request_id_after_middleware_unwinds(self):
+        from fastapi.testclient import TestClient
+        from app.api import auth
+
+        client = TestClient(test_api.main_app.app, raise_server_exceptions=False)
+        with self.assertLogs(logger, "INFO") as captured, patch.object(
+            auth, "get_user_by_email", side_effect=RuntimeError("private-detail")
+        ):
+            response = client.post("/auth/login", headers={"Origin": "http://localhost:5173"}, json={
+                "email": "example@example.com", "password": "private-password",
+            })
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.headers["access-control-allow-origin"], "http://localhost:5173")
+        self.assertIn("X-Request-ID", response.headers["access-control-expose-headers"])
+        identifier = response.headers["x-request-id"]
+        self.assertTrue(identifier)
+        events = [json.loads(record.getMessage()) for record in captured.records]
+        self.assertEqual([event["event"] for event in events], ["unhandled_exception", "http_request"])
+        self.assertEqual(events[-1]["status"], 500)
+        self.assertEqual({event["request_id"] for event in events}, {identifier})
+        self.assertNotIn("private-", response.text + str(events))
