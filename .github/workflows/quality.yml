@@ -56,7 +56,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: npm ci && npm run test:browser
+      - run: npm ci
+        working-directory: frontend
+      - name: Run Chromium session and document tests
+        run: npm run test:browser -- --reporter=list,github
         working-directory: frontend
         env:
           BROWSER_PATH: /usr/bin/google-chrome

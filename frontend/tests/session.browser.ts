@@ -21,17 +21,19 @@ function profileResponse(page: Page) {
   );
 }
 
-test('register, reload, log out and sign back in against FastAPI', async ({ page }) => {
+test('register, reopen, log out and sign back in against FastAPI', async ({ page }) => {
   const { email, password } = await register(page);
   // Keep only the token. The profile must come from the server after reload.
   await page.evaluate(() => localStorage.removeItem('user'));
-  const [profile] = await Promise.all([profileResponse(page), page.reload()]);
+  // Dispose of any in-flight registration requests before observing the cold load.
+  await page.goto('about:blank');
+  const [profile] = await Promise.all([profileResponse(page), page.goto('/dashboard')]);
   expect(profile.status()).toBe(200);
   expect(await profile.json()).toMatchObject({ email, name: 'Browser Test' });
   await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Logout' }).click();
   await expect(page).toHaveURL(/\/login$/);
-  await page.goto('/documents');
+  await page.goto('/documents', { waitUntil: 'commit' });
   await expect(page).toHaveURL(/\/login$/);
   await page.locator('input[type=email]').fill(email);
   await page.locator('input[type=password]').fill(password);
@@ -46,7 +48,7 @@ test('an expired session clears the cached profile and redirects to login', asyn
   await page.route('**/auth/me', route => route.fulfill({
     status: 401, json: { detail: 'Token expired' },
   }));
-  const [profile] = await Promise.all([profileResponse(page), page.goto('/documents')]);
+  const [profile] = await Promise.all([profileResponse(page), page.goto('/documents', { waitUntil: 'commit' })]);
   expect(profile.status()).toBe(401);
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.locator('input[type=email]')).toBeVisible();
