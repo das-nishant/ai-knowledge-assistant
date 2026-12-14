@@ -11,6 +11,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
+    session_version = Column(Integer, nullable=False, server_default="0")
     hashed_password = Column(String, nullable=False)
     created_at = Column(
         DateTime(timezone=True),

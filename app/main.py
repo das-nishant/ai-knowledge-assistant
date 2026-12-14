@@ -23,11 +23,15 @@ def _init_database():
     try:
         Base.metadata.create_all(bind=engine)
         if engine.dialect.name == "sqlite":
+            if "session_version" not in {c["name"] for c in inspect(engine).get_columns("users")}:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0"))
             if "vector_collection_id" not in {c["name"] for c in inspect(engine).get_columns("documents")}:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE documents ADD COLUMN vector_collection_id VARCHAR"))
         if engine.dialect.name == "postgresql":
             with engine.connect() as conn:
+                conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0"))
                 conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS vector_collection_id VARCHAR"))
                 conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;'))
                 conn.execute(text('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT 0;'))

@@ -35,7 +35,7 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
         hashed_password=hashed_pwd,
     )
     
-    access_token = create_access_token(data={"sub": str(user.id)})
+    access_token = create_access_token(data={"sub": str(user.id), "version": user.session_version})
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
@@ -53,7 +53,7 @@ def login(credentials: UserLogin, db: Session = Depends(get_db)):
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    access_token = create_access_token(data={"sub": str(user.id)})
+    access_token = create_access_token(data={"sub": str(user.id), "version": user.session_version})
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
@@ -89,6 +89,12 @@ def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
-    current_user.hashed_password = hash_password(data.new_password)
+    version = current_user.session_version
+    changed = db.query(User).filter(
+        User.id == current_user.id, User.session_version == version
+    ).update({User.hashed_password: hash_password(data.new_password), User.session_version: version + 1})
+    if not changed:
+        raise HTTPException(409, "Password changed concurrently. Sign in again.")
+    token = create_access_token({"sub": str(current_user.id), "version": version + 1})
     db.commit()
-    return {"message": "Password updated successfully"}
+    return {"message": "Password updated successfully", "access_token": token}
