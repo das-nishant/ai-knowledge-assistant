@@ -23,8 +23,8 @@ def create_document(
     )
 
     db.add(document)
-    db.commit()
-    db.refresh(document)
+    # The upload handler owns the transaction and file cleanup.
+    db.flush()
 
     return document
 
