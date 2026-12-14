@@ -191,8 +191,11 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(locked["status"], "failed")
 
     def test_chat_regenerate_and_bulk_delete(self):
-        headers, _ = self._register_and_auth_headers()
+        headers, user = self._register_and_auth_headers()
 
+        with TestingSessionLocal() as db:
+            db.add(document_api.Document(id=1, user_id=user["id"], filename="notes.pdf", filepath="notes.pdf"))
+            db.commit()
         fake_llm = MagicMock()
         fake_llm.invoke.return_value = MagicMock(content="AI Knowledge Title")
         fake_chain = MagicMock()
@@ -200,7 +203,7 @@ class ApiIntegrationTests(unittest.TestCase):
         retrieved_docs = [
             LCDocument(
                 page_content="Page 1 of notes.pdf: Neural networks learn patterns.",
-                metadata={"filename": "notes.pdf", "page": 1},
+                metadata={"filename": "notes.pdf", "page": 1, "document_id": 1, "user_id": user["id"]},
             )
         ]
 
@@ -214,6 +217,7 @@ class ApiIntegrationTests(unittest.TestCase):
                 headers=headers,
             )
             self.assertEqual(chat_res.status_code, 200)
+            self.assertEqual(len(chat_res.json()["sources"]), 1)
             conv_id = chat_res.json()["conversation_id"]
             self.assertEqual(chat_res.json()["response"], "First answer [Page 1]")
 
