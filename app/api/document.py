@@ -132,67 +132,66 @@ async def upload_document(
             detail="Only PDF files are supported.",
         )
 
-    user_upload_dir = Path(UPLOAD_DIR) / str(current_user.id)
-    user_upload_dir.mkdir(parents=True, exist_ok=True)
-
-    # Prefix stored filename with UUID to avoid overwriting existing files with the same name
-    unique_filename = f"{uuid4().hex}_{clean_filename}"
-    file_path = user_upload_dir / unique_filename
-
+    user_id = current_user.id
+    user_upload_dir = Path(UPLOAD_DIR) / str(user_id)
+    # Keep the display name in SQL. Long client filenames can exceed disk limits.
+    file_path = user_upload_dir / f"{uuid4().hex}.pdf"
     file_size = 0
+    created = False
+    prepared = False
     try:
-        with open(file_path, "wb") as buffer:
-            while True:
-                chunk = await file.read(CHUNK_READ_SIZE)
-                if not chunk:
-                    break
+        user_upload_dir.mkdir(parents=True, exist_ok=True)
+        with file_path.open("xb") as buffer:
+            created = True
+            while chunk := await file.read(CHUNK_READ_SIZE):
                 file_size += len(chunk)
                 if file_size > MAX_UPLOAD_SIZE_BYTES:
                     raise HTTPException(
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        status_code=413,
                         detail=f"File exceeds maximum allowed size of {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB.",
                     )
                 buffer.write(chunk)
-    except HTTPException:
-        if file_path.exists():
-            file_path.unlink(missing_ok=True)
-        raise
+        if not file_size:
+            raise HTTPException(400, "Uploaded file is empty (0 bytes).")
 
-    if file_size == 0:
-        if file_path.exists():
-            file_path.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty (0 bytes).",
-        )
-
-    try:
         collection_id = await run_in_threadpool(upload_collection_id)
+        document = create_document(
+            vector_collection_id=collection_id,
+            db=db,
+            filename=clean_filename,
+            filepath=str(file_path),
+            user_id=user_id,
+            file_size=file_size,
+            page_count=0,
+            status="processing",
+        )
+        response = DocumentResponse.model_validate(document)
+        prepared = True
+    except HTTPException:
+        raise
     except Exception as exc:
-        file_path.unlink(missing_ok=True)
+        db.rollback()
+        failure("upload_failed", exc)
         raise HTTPException(503, "Document storage unavailable.") from exc
+    finally:
+        if created and not prepared:
+            try:
+                file_path.unlink(missing_ok=True)
+            except OSError as exc:
+                failure("upload_cleanup_failed", exc)
 
-    document = create_document(
-        vector_collection_id=collection_id,
-        db=db,
-        filename=clean_filename,
-        filepath=str(file_path),
-        user_id=current_user.id,
-        file_size=file_size,
-        page_count=0,
-        status="processing",
-    )
-
+    # A lost commit acknowledgement can mean SQL already owns this file.
+    # Never unlink after sending COMMIT without reconciling the database first.
+    db.commit()
     background_tasks.add_task(
         process_indexing_background,
         file_path=str(file_path),
-        user_id=current_user.id,
-        document_id=document.id,
+        user_id=user_id,
+        document_id=response.id,
         filename=clean_filename,
     )
 
-    db.refresh(document)
-    return DocumentResponse.model_validate(document)
+    return response
 
 
 @router.post("/{document_id}/summary", response_model=DocumentSummaryResponse)
