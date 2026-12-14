@@ -38,7 +38,7 @@ flowchart TD
     FE -->|REST API + JWT Bearer| API[FastAPI Backend]
 
     subgraph Backend Services
-        API --> Auth[Auth & Profile - JWT / Bcrypt]
+        API --> Auth[Auth & Profile - JWT / Argon2id]
         API --> DocService[Document Service]
         API --> ChatService[RAG Chat Engine]
     end
@@ -75,7 +75,7 @@ ai-knowledge-assistant/
 │   ├── core/
 │   │   ├── config.py                   # Env config (DB, Groq, JWT, CORS, storage paths)
 │   │   ├── database.py                 # SQLAlchemy engine & SessionLocal
-│   │   └── security.py                 # Bcrypt password hashing & JWT helpers
+│   │   └── security.py                 # Argon2id password hashing & JWT helpers
 │   ├── models/                         # SQLAlchemy ORM models (User, Document, Conversation, Message)
 │   ├── prompts/
 │   │   ├── rag_prompt.py               # Grounded RAG prompt with history & citation rules
@@ -191,6 +191,12 @@ npm run build
 ---
 
 ## Deployment Guide
+
+New accounts and password changes use Argon2id. Existing bcrypt hashes remain
+valid until users change their passwords. Encourage existing users with passwords
+longer than 72 UTF-8 bytes to change them. Allow about 64 MiB per concurrent
+Argon2 operation and deploy compatible readers before accepting new hashes
+during a rolling upgrade.
 
 1. **Database**: Create a PostgreSQL instance on [Neon](https://neon.tech/) or [Supabase](https://supabase.com/) and copy the connection URL.
 2. **Backend (Render / Railway)**:

@@ -34,9 +34,17 @@ class DependencyTests(unittest.TestCase):
         self.assertIn("Second page", pages[1].page_content)
         self.assertEqual(pages[1].metadata["page"], 1)
 
-    def test_existing_and_new_bcrypt_hashes(self):
+    def test_existing_bcrypt_and_new_argon2_hashes(self):
         # Synthetic fixture generated with the previous Passlib configuration.
         legacy = "$2b$12$LaHrrpwUXNnZNbGG/DXJzuRg4eAvP9icyLQNl7kXV73UNHtWFbk/6"
         self.assertTrue(verify_password("test-only-example", legacy))
         self.assertFalse(verify_password("wrong", legacy))
         self.assertTrue(verify_password("café-example", hash_password("café-example")))
+
+    def test_full_utf8_password_is_preserved(self):
+        prefix = "é" * 36
+        encoded = hash_password(prefix + "one")
+        self.assertTrue(encoded.startswith("$argon2id$"))
+        self.assertTrue(verify_password(prefix + "one", encoded))
+        self.assertFalse(verify_password(prefix + "two", encoded))
+        self.assertFalse(verify_password("example", "invalid-hash"))
