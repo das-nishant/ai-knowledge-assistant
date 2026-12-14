@@ -57,12 +57,19 @@ def process_indexing_background(
         ).with_for_update(skip_locked=recovery).first()
         if not doc or doc.status != "processing":
             return
-        if recovery and (
-            not doc.vector_collection_id or not Path(doc.filepath).is_file()
-            or not collection_available(doc.vector_collection_id)
-        ):
-            # Leave missing mounts pending. Never bind a legacy row to an unknown store.
-            return
+        if recovery:
+            # Missing mounts and transient IO failures are retryable. Never
+            # initialize a replacement collection or expose storage paths.
+            try:
+                if not doc.vector_collection_id:
+                    raise ValueError("Unbound collection")
+                if not Path(doc.filepath).is_file():
+                    raise FileNotFoundError
+                if not collection_available(doc.vector_collection_id):
+                    raise ConnectionError
+            except (OSError, ValueError) as exc:
+                failure("index_recovery_deferred", exc, document_id)
+                return
         pdf_docs = load_pdf(file_path)
         page_count = len(pdf_docs) if pdf_docs else 0
         create_vectorstore(
