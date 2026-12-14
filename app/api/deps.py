@@ -46,4 +46,7 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
+    # Existing tokens predate the claim and remain valid until the first rotation.
+    if payload.get("version", 0) != user.session_version:
+        raise HTTPException(401, "Session expired", headers={"WWW-Authenticate": "Bearer"})
     return user

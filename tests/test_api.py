@@ -112,6 +112,9 @@ class ApiIntegrationTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(ok_pw.status_code, 200)
+        self.assertEqual(self.client.get("/auth/me", headers=headers).status_code, 401)
+        refreshed = {"Authorization": "Bearer " + ok_pw.json()["access_token"]}
+        self.assertEqual(self.client.get("/auth/me", headers=refreshed).status_code, 200)
 
         # Login works with new password
         login_res = self.client.post(
