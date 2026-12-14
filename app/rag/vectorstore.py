@@ -1,5 +1,6 @@
 """Vector store utilities for the RAG pipeline."""
 import os
+from pathlib import Path
 from uuid import uuid4
 from langchain_chroma import Chroma
 
@@ -7,6 +8,11 @@ from app.core.config import CHROMA_PERSIST_DIR
 from app.rag.loader import load_pdf
 from app.rag.splitter import split_documents
 from app.rag.embeddings import get_embedding_model
+
+
+def upload_collection_id() -> str:
+    """Bind before queuing indexing so even a failed upload can be cleaned up."""
+    return str(Chroma(persist_directory=CHROMA_PERSIST_DIR)._collection.id)
 
 
 def get_vectorstore():
@@ -23,6 +29,7 @@ def create_vectorstore(
     document_id: int | None = None,
     filename: str | None = None,
     documents: list | None = None,
+    expected_collection: str | None = None,
 ):
     clean_filename = filename or os.path.basename(file_path)
 
@@ -66,6 +73,8 @@ def create_vectorstore(
             chunk.page_content = header + chunk.page_content
 
     vectorstore = get_vectorstore()
+    if expected_collection and str(vectorstore._collection.id) != expected_collection:
+        raise RuntimeError("Unexpected vector collection")
     # Keep the previous index until every replacement chunk has been written.
     old_ids = []
     if document_id is not None:
@@ -82,11 +91,35 @@ def create_vectorstore(
     return vectorstore
 
 
-def delete_document_vectors(document_id: int) -> bool:
+def _existing_collection():
+    # Opening a missing mount with the normal constructor creates an empty store.
+    if not (Path(CHROMA_PERSIST_DIR) / "chroma.sqlite3").is_file():
+        raise RuntimeError("Vector storage unavailable")
+    return Chroma(
+        persist_directory=CHROMA_PERSIST_DIR, create_collection_if_not_exists=False
+    )._collection
+
+
+def legacy_collection_id(document_id: int, user_id: int, filepath: str) -> str:
+    """Require evidence of ownership before binding a pre-migration document."""
+    collection = _existing_collection()
+    rows = collection.get(where={"document_id": document_id}, include=["metadatas"])
+    metadata = rows["metadatas"]
+    if not metadata or not all(
+        m and m.get("user_id") == user_id and m.get("source") == filepath for m in metadata
+    ):
+        raise RuntimeError("Cannot verify original vector collection")
+    return str(collection.id)
+
+
+def delete_document_vectors(document_id: int, expected_collection: str) -> bool:
     try:
-        vectorstore = Chroma(persist_directory=CHROMA_PERSIST_DIR)
-        vectorstore._collection.delete(where={"document_id": int(document_id)})
-        return True
+        collection = _existing_collection()
+        if str(collection.id) != expected_collection:
+            return False
+        where = {"document_id": int(document_id)}
+        collection.delete(where=where)
+        return not collection.get(where=where, limit=1, include=[])["ids"]
     except Exception as e:
         print(f"Error deleting vectors for document {document_id}: {e}")
         return False
