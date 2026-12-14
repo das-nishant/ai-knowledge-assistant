@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
-test('register, reload, log out and sign back in against FastAPI', async ({ page }) => {
+async function register(page: Page) {
   const email = randomUUID() + '@example.com';
   const password = randomUUID();
   await page.goto('/register');
@@ -12,7 +12,22 @@ test('register, reload, log out and sign back in against FastAPI', async ({ page
   await passwords.last().fill(password);
   await page.locator('button[type=submit]').click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await page.reload();
+  return { email, password };
+}
+
+function profileResponse(page: Page) {
+  return page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname === '/auth/me'
+  );
+}
+
+test('register, reload, log out and sign back in against FastAPI', async ({ page }) => {
+  const { email, password } = await register(page);
+  // Keep only the token. The profile must come from the server after reload.
+  await page.evaluate(() => localStorage.removeItem('user'));
+  const [profile] = await Promise.all([profileResponse(page), page.reload()]);
+  expect(profile.status()).toBe(200);
+  expect(await profile.json()).toMatchObject({ email, name: 'Browser Test' });
   await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Logout' }).click();
   await expect(page).toHaveURL(/\/login$/);
@@ -22,4 +37,20 @@ test('register, reload, log out and sign back in against FastAPI', async ({ page
   await page.locator('input[type=password]').fill(password);
   await page.locator('button[type=submit]').click();
   await expect(page).toHaveURL(/\/dashboard$/);
+});
+
+test('an expired session clears the cached profile and redirects to login', async ({ page }) => {
+  await register(page);
+  await page.goto('about:blank');
+  // Simulate expiry of a previously valid session without a wall-clock wait.
+  await page.route('**/auth/me', route => route.fulfill({
+    status: 401, json: { detail: 'Token expired' },
+  }));
+  const [profile] = await Promise.all([profileResponse(page), page.goto('/documents')]);
+  expect(profile.status()).toBe(401);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator('input[type=email]')).toBeVisible();
+  expect(await page.evaluate(() => [
+    localStorage.getItem('token'), localStorage.getItem('user'),
+  ])).toEqual([null, null]);
 });
