@@ -49,7 +49,7 @@ flowchart TD
         DocService --> Disk[UUID-Scoped PDF Storage]
         DocService --> BG[Background Indexer]
 
-        BG --> Loader[PyPDFLoader + Text Cleaner]
+        BG --> Loader[pypdf + Text Cleaner]
         Loader --> Splitter[Recursive Text Splitter]
         Splitter --> Embeddings[HuggingFace all-MiniLM-L6-v2]
         Embeddings --> Chroma[(ChromaDB Vector Store)]
@@ -81,7 +81,7 @@ ai-knowledge-assistant/
 │   │   ├── rag_prompt.py               # Grounded RAG prompt with history & citation rules
 │   │   └── chat_prompt.py              # General conversational prompt template
 │   ├── rag/
-│   │   ├── loader.py                   # PyPDFLoader PDF text extractor
+│   │   ├── loader.py                   # pypdf PDF text extractor
 │   │   ├── splitter.py                 # Hyphen/whitespace cleaner & chunk splitter
 │   │   ├── embeddings.py               # Cached HuggingFace sentence-transformer model
 │   │   ├── vectorstore.py              # ChromaDB indexing (1-indexed pages) & vector deletion
