@@ -55,7 +55,7 @@ def create_vectorstore(
         if "page" in chunk.metadata:
             try:
                 raw_page = int(chunk.metadata["page"])
-                # PyPDFLoader metadata['page'] is 0-indexed. Convert to 1-indexed pages.
+                # pypdf metadata['page'] is 0-indexed. Convert to 1-indexed pages.
                 page_num = raw_page + 1
                 chunk.metadata["page"] = page_num
             except (ValueError, TypeError):
