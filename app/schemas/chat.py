@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class CitationSource(BaseModel):
+    document_id: int | None = None
     filename: str
     page: int | None = None
     content: str

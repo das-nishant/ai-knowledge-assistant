@@ -23,6 +23,10 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
+function sourceLabel(source: CitationSource) {
+  return source.document_id == null ? source.filename : source.filename + ' (#' + source.document_id + ')';
+}
+
 export const Chat: React.FC = () => {
   const {
     messages,
@@ -108,7 +112,7 @@ export const Chat: React.FC = () => {
       if (msg.sources && msg.sources.length > 0) {
         mdContent += `*Sources Cited:*\n`;
         msg.sources.forEach((src) => {
-          mdContent += `- ${src.filename} (Page ${src.page || 'N/A'})\n`;
+          mdContent += `- ${sourceLabel(src)} (Page ${src.page || 'N/A'})\n`;
         });
         mdContent += `\n`;
       }
@@ -199,7 +203,7 @@ export const Chat: React.FC = () => {
               </option>
               {documents.filter((doc) => doc.status !== 'deleting').map((doc) => (
                 <option key={doc.id} value={doc.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                  📄 {doc.filename}
+                  📄 {doc.filename} (#{doc.id})
                 </option>
               ))}
             </select>
@@ -305,7 +309,7 @@ export const Chat: React.FC = () => {
                               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs transition-colors"
                             >
                               <FileText className="w-3 h-3" />
-                              <span className="truncate max-w-[150px]">{src.filename}</span>
+                              <span className="truncate max-w-[150px]">{sourceLabel(src)}</span>
                               {src.page && (
                                 <span className="text-[10px] bg-indigo-600 dark:bg-indigo-500/30 px-1 rounded text-white">
                                   p.{src.page}
@@ -424,7 +428,7 @@ export const Chat: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
               <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
                 <BookOpen className="w-5 h-5" />
-                <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">{activeCitation.filename}</h3>
+                <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">{sourceLabel(activeCitation)}</h3>
               </div>
               <button
                 onClick={() => {
