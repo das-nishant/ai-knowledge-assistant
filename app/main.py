@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 import anyio
 from fastapi import FastAPI, Depends, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
@@ -83,6 +84,13 @@ if not allow_wildcard and ENVIRONMENT != "production":
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
 app.add_middleware(RequestLog)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Omit input and context, which can contain passwords and other private fields.
+    details = [{key: error[key] for key in ("loc", "type", "msg")} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": details})
 
 
 @app.exception_handler(Exception)
