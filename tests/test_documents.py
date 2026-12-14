@@ -12,6 +12,7 @@ class LifecycleTests(unittest.TestCase):
         case.setUp()
         headers, _ = case._register_and_auth_headers()
         with patch.object(fixtures.document_api, "load_pdf", return_value=[]), \
+             patch("app.api.document.upload_collection_id", return_value="test"), \
              patch.object(fixtures.document_api, "create_vectorstore"):
             doc = case.client.post("/documents/upload", headers=headers,
                 files={"file": ("notes.pdf", b"%PDF-1.4 test", "application/pdf")}).json()
