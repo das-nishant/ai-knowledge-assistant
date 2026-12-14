@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { MarkdownRenderer } from '../components/common/MarkdownRenderer';
@@ -44,7 +44,11 @@ export const Documents: React.FC = () => {
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Summary State
+  // Filter the complete shared list so polling never replaces search results.
+  const query = searchTerm.trim().toLowerCase();
+  const visibleDocuments = documents.filter(doc => doc.filename.toLowerCase().includes(query));
+
+  const summaryRequest = useRef(0);
   const [summaryData, setSummaryData] = useState<DocumentSummary | null>(null);
   const [summaryCache, setSummaryCache] = useState<Record<number, DocumentSummary>>({});
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -59,7 +63,6 @@ export const Documents: React.FC = () => {
 
   const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchTerm(e.target.value);
-    fetchDocuments(e.target.value);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -77,6 +80,8 @@ export const Documents: React.FC = () => {
   };
 
   const handleGenerateSummary = async (docId: number, filename: string) => {
+    const request = ++summaryRequest.current;
+    setCopiedSummary(false);
     setSummaryDocName(filename);
     setSummaryError(null);
     if (summaryCache[docId]) {
@@ -89,12 +94,14 @@ export const Documents: React.FC = () => {
     setSummaryData(null);
     try {
       const res = await documentService.generateSummary(docId);
+      if (request !== summaryRequest.current) return;
       setSummaryData(res);
       setSummaryCache((prev) => ({ ...prev, [docId]: res }));
     } catch (err: any) {
+      if (request !== summaryRequest.current) return;
       setSummaryError(err.response?.data?.detail || 'Failed to generate document summary.');
     } finally {
-      setIsGeneratingSummary(false);
+      if (request === summaryRequest.current) setIsGeneratingSummary(false);
     }
   };
 
@@ -175,7 +182,7 @@ export const Documents: React.FC = () => {
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-          <button onClick={() => { fetchDocuments(searchTerm); fetchStats(); }}>
+          <button onClick={() => { fetchDocuments(); fetchStats(); }}>
             Refresh
           </button>
           <button onClick={clearError} className="p-1 hover:text-slate-900 dark:hover:text-white">
@@ -236,10 +243,10 @@ export const Documents: React.FC = () => {
             <span className="w-4 h-4 border-2 border-indigo-500 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
             Loading documents...
           </div>
-        ) : documents.length === 0 ? (
+        ) : visibleDocuments.length === 0 ? (
           <div className="p-12 text-center text-slate-500 dark:text-slate-400 space-y-3">
             <FileText className="w-10 h-10 mx-auto text-slate-400 dark:text-slate-600" />
-            <p className="text-sm">No PDF documents found in your knowledge base.</p>
+            <p className="text-sm">{query ? 'No matching PDFs found.' : 'No PDF documents found in your knowledge base.'}</p>
             <p className="text-xs text-slate-500">Upload a PDF to get started with document RAG.</p>
           </div>
         ) : (
@@ -256,7 +263,7 @@ export const Documents: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-white/5 text-slate-700 dark:text-slate-300">
-                {documents.map((doc) => (
+                {visibleDocuments.map((doc) => (
                   <tr key={doc.id} className="hover:bg-slate-50 dark:hover:bg-white/5 transition-colors">
                     <td className="p-4 font-medium text-slate-900 dark:text-white flex items-center gap-3">
                       <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
@@ -384,7 +391,9 @@ export const Documents: React.FC = () => {
                 </h3>
               </div>
               <button
+                aria-label="Close summary"
                 onClick={() => {
+                  summaryRequest.current++;
                   setSummaryData(null);
                   setSummaryError(null);
                   setIsGeneratingSummary(false);

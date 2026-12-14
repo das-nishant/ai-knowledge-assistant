@@ -12,7 +12,7 @@ interface DocumentState {
   error: string | null;
   clearError: () => void;
   reset: () => void;
-  fetchDocuments: (search?: string) => Promise<void>;
+  fetchDocuments: () => Promise<void>;
   fetchStats: () => Promise<void>;
   uploadDocument: (file: File) => Promise<Document | null>;
   deleteDocument: (documentId: number) => Promise<boolean>;
@@ -76,13 +76,13 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       });
     },
 
-    fetchDocuments: async (search?: string) => {
+    fetchDocuments: async () => {
       const request = session;
       set({ isLoading: true, error: null });
       try {
-        const docs = await documentService.getDocuments(search);
+        const docs = await documentService.getDocuments();
         if (request !== session) return;
-        set({ documents: docs, isLoading: false, hasLoaded: !search });
+        set({ documents: docs, isLoading: false, hasLoaded: true });
       } catch (err: any) {
         if (request !== session) return;
         set({
