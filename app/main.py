@@ -1,6 +1,7 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, Response
+from fastapi import FastAPI, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -61,6 +62,18 @@ if not allow_wildcard and ENVIRONMENT != "production":
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
 app.add_middleware(RequestLog)
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    response = JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers={"X-Request-ID": request.state.request_id},
+    )
+    # The outer server error handler runs after the normal CORS layer unwinds.
+    return CORSMiddleware(response, **cors_kwargs)
+
 
 # Register Routers
 app.include_router(auth_router)

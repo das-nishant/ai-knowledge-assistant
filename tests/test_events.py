@@ -28,3 +28,25 @@ class EventTests(unittest.TestCase):
         self.assertEqual(related[-1]["status"], 503)
         self.assertNotIn("private-", str(events))
         self.assertNotIn(headers["Authorization"], str(events))
+
+    def test_unhandled_error_keeps_request_id_after_middleware_unwinds(self):
+        from fastapi.testclient import TestClient
+        from app.api import auth
+
+        client = TestClient(test_api.main_app.app, raise_server_exceptions=False)
+        with self.assertLogs(logger, "INFO") as captured, patch.object(
+            auth, "get_user_by_email", side_effect=RuntimeError("private-detail")
+        ):
+            response = client.post("/auth/login", headers={"Origin": "http://localhost:5173"}, json={
+                "email": "example@example.com", "password": "private-password",
+            })
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.headers["access-control-allow-origin"], "http://localhost:5173")
+        self.assertIn("X-Request-ID", response.headers["access-control-expose-headers"])
+        identifier = response.headers["x-request-id"]
+        self.assertTrue(identifier)
+        events = [json.loads(record.getMessage()) for record in captured.records]
+        self.assertEqual([event["event"] for event in events], ["unhandled_exception", "http_request"])
+        self.assertEqual(events[-1]["status"], 500)
+        self.assertEqual({event["request_id"] for event in events}, {identifier})
+        self.assertNotIn("private-", response.text + str(events))

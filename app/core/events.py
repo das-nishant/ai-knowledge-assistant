@@ -31,6 +31,8 @@ class RequestLog:
             return await self.app(scope, receive, send)
 
         identifier = uuid4().hex
+        # Starlette handles uncaught exceptions outside user middleware.
+        scope.setdefault("state", {})["request_id"] = identifier
         token = request_id.set(identifier)
         start = monotonic()
         status = 500
@@ -44,6 +46,9 @@ class RequestLog:
 
         try:
             await self.app(scope, receive, capture)
+        except Exception as exc:
+            failure("unhandled_exception", exc)
+            raise
         finally:
             request_id.reset(token)
             # The route template avoids raw URLs, path parameters and query strings.
