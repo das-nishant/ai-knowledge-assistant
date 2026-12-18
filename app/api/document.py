@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 from starlette.concurrency import run_in_threadpool
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, status, BackgroundTasks
+from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from langchain_groq import ChatGroq
 
@@ -18,10 +18,17 @@ from app.core.config import (
 from app.core.database import get_db, SessionLocal
 from app.api.pagination import Pagination
 from app.services import document_service
+from app.services.usage_service import enforce_document_quota
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.document import Document
-from app.rag.loader import load_pdf, extract_summary_sample
+from app.rag.loader import (
+    SUPPORTED_EXTENSIONS,
+    load_document,
+    load_pdf,
+    extract_summary_sample,
+)
+from app.rag.web_loader import fetch_url_document
 from app.rag.vectorstore import (
     collection_available, create_vectorstore, delete_document_vectors, legacy_collection_id, upload_collection_id,
 )
@@ -31,7 +38,13 @@ from app.repositories.document_repository import (
     get_document_by_id,
     delete_document,
 )
-from app.schemas.document import DocumentResponse, DocumentStats, DocumentSummaryResponse
+from app.schemas.document import (
+    DocumentFolderUpdate,
+    DocumentResponse,
+    DocumentStats,
+    DocumentSummaryResponse,
+    DocumentUrlRequest,
+)
 
 router = APIRouter(
     prefix="/documents",
@@ -39,6 +52,13 @@ router = APIRouter(
 )
 
 CHUNK_READ_SIZE = 1024 * 1024  # 1 MB
+
+
+def _parse_document(file_path: str):
+    ext = Path(file_path).suffix.lower()
+    if ext in {".docx", ".txt", ".md"}:
+        return load_document(file_path)
+    return load_pdf(file_path)
 
 
 def process_indexing_background(
@@ -71,9 +91,9 @@ def process_indexing_background(
             except (OSError, ValueError) as exc:
                 failure("index_recovery_deferred", exc, document_id)
                 return
-        pdf_docs = load_pdf(file_path)
-        page_count = len(pdf_docs) if pdf_docs else 0
-        document_service.publish_index(db, doc, pdf_docs, create_vectorstore)
+        parsed_docs = _parse_document(file_path)
+        page_count = len(parsed_docs) if parsed_docs else 0
+        document_service.publish_index(db, doc, parsed_docs, create_vectorstore)
     except Exception as e:
         failure("index_failed", e, document_id)
         db.rollback()
@@ -99,16 +119,46 @@ def resume_indexing(cursor: int = 0, batch_size: int = 5) -> int:
     return jobs[-1].id if len(jobs) == batch_size else 0
 
 
+def _clean_folder_name(folder: str | None) -> str | None:
+    if folder is None:
+        return None
+    cleaned = folder.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 60:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Folder name must be 60 characters or fewer.",
+        )
+    return cleaned
+
+
 @router.get("", response_model=list[DocumentResponse])
 @router.get("/", response_model=list[DocumentResponse])
 def get_documents(
     page: Pagination = Depends(),
     search: str | None = Query(None),
+    folder: str | None = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    docs = page.fetch(documents_query(db, current_user.id, search))
+    docs = page.fetch(documents_query(db, current_user.id, search, _clean_folder_name(folder)))
     return [DocumentResponse.model_validate(d) for d in docs]
+
+
+@router.get("/folders", response_model=list[str])
+@router.get("/folders/", response_model=list[str])
+def get_folders(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(Document.folder)
+        .filter(Document.user_id == current_user.id, Document.folder.isnot(None), Document.folder != "")
+        .distinct()
+        .all()
+    )
+    return sorted({row[0] for row in rows if row[0]})
 
 
 @router.get("/stats", response_model=DocumentStats)
@@ -124,6 +174,7 @@ def get_stats(
 async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    folder: str | None = Form(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -134,16 +185,17 @@ async def upload_document(
         )
 
     clean_filename = Path(file.filename).name
-    if not clean_filename.lower().endswith(".pdf"):
+    ext = Path(clean_filename).suffix.lower()
+    if ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only PDF files are supported.",
+            detail="Unsupported file type. Supported formats: PDF, DOCX, TXT, and MD.",
         )
 
     user_id = current_user.id
     user_upload_dir = Path(UPLOAD_DIR) / str(user_id)
     # Keep the display name in SQL. Long client filenames can exceed disk limits.
-    file_path = user_upload_dir / f"{uuid4().hex}.pdf"
+    file_path = user_upload_dir / f"{uuid4().hex}{ext}"
     file_size = 0
     created = False
     prepared = False
@@ -161,7 +213,9 @@ async def upload_document(
                 buffer.write(chunk)
         if not file_size:
             raise HTTPException(400, "Uploaded file is empty (0 bytes).")
+        enforce_document_quota(db, user_id, file_size)
 
+        clean_folder = _clean_folder_name(folder)
         collection_id = await run_in_threadpool(upload_collection_id)
         document = create_document(
             vector_collection_id=collection_id,
@@ -172,6 +226,7 @@ async def upload_document(
             file_size=file_size,
             page_count=0,
             status="processing",
+            folder=clean_folder,
         )
         response = DocumentResponse.model_validate(document)
         prepared = True
@@ -202,6 +257,121 @@ async def upload_document(
     return response
 
 
+@router.post("/from-url", response_model=DocumentResponse)
+@router.post("/from-url/", response_model=DocumentResponse)
+async def ingest_url_document(
+    request: DocumentUrlRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        clean_filename, text_content = await run_in_threadpool(fetch_url_document, request.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        failure("url_fetch_failed", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to fetch content from that URL. Verify it is publicly accessible.",
+        ) from exc
+
+    encoded = text_content.encode("utf-8")
+    if len(encoded) > MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Extracted content exceeds maximum allowed size of {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB.",
+        )
+
+    user_id = current_user.id
+    enforce_document_quota(db, user_id, len(encoded))
+    user_upload_dir = Path(UPLOAD_DIR) / str(user_id)
+    file_path = user_upload_dir / f"{uuid4().hex}.txt"
+    created = False
+    prepared = False
+    try:
+        user_upload_dir.mkdir(parents=True, exist_ok=True)
+        with file_path.open("xb") as buffer:
+            created = True
+            buffer.write(encoded)
+
+        clean_folder = _clean_folder_name(request.folder)
+        collection_id = await run_in_threadpool(upload_collection_id)
+        document = create_document(
+            vector_collection_id=collection_id,
+            db=db,
+            filename=clean_filename,
+            filepath=str(file_path),
+            user_id=user_id,
+            file_size=len(encoded),
+            page_count=0,
+            status="processing",
+            folder=clean_folder,
+        )
+        response = DocumentResponse.model_validate(document)
+        prepared = True
+    except HTTPException:
+        raise
+    except Exception as exc:
+        db.rollback()
+        failure("url_upload_failed", exc)
+        raise HTTPException(503, "Document storage unavailable.") from exc
+    finally:
+        if created and not prepared:
+            try:
+                file_path.unlink(missing_ok=True)
+            except OSError as exc:
+                failure("url_upload_cleanup_failed", exc)
+
+    db.commit()
+    background_tasks.add_task(
+        process_indexing_background,
+        file_path=str(file_path),
+        user_id=user_id,
+        document_id=response.id,
+        filename=clean_filename,
+    )
+    return response
+
+
+@router.patch("/{document_id}/folder", response_model=DocumentResponse)
+@router.patch("/{document_id}/folder/", response_model=DocumentResponse)
+def update_document_folder(
+    document_id: int,
+    body: DocumentFolderUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+    doc.folder = _clean_folder_name(body.folder)
+    db.commit()
+    db.refresh(doc)
+    return DocumentResponse.model_validate(doc)
+
+
+def _document_kind_label(filename: str) -> str:
+    lower = (filename or "").lower()
+    if lower.startswith("youtube - "):
+        return "YouTube transcript"
+    ext = Path(lower).suffix
+    return {
+        ".pdf": "PDF document",
+        ".docx": "Word document",
+        ".txt": "text document",
+        ".md": "Markdown document",
+    }.get(ext, "document")
+
+
+def _is_rate_limit_err(exc: Exception) -> bool:
+    err_str = str(exc).lower()
+    return any(tok in err_str for tok in ("413", "429", "rate_limit", "rate limit", "tpm"))
+
+
 @router.post("/{document_id}/summary", response_model=DocumentSummaryResponse)
 def generate_document_summary(
     document_id: int,
@@ -217,8 +387,9 @@ def generate_document_summary(
             detail="Document not found",
         )
 
+    doc_kind = _document_kind_label(doc.filename)
     try:
-        sample_text, total_pages = extract_summary_sample(doc.filepath, max_pages=10, max_chars=7500)
+        sample_text, total_pages = extract_summary_sample(doc.filepath, max_pages=24, max_chars=16000)
     except Exception as e:
         failure("summary_read_failed", e, document_id)
         sample_text = ""
@@ -227,51 +398,73 @@ def generate_document_summary(
     if not sample_text:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Unable to extract readable text from this PDF document.",
+            detail="Unable to extract readable text from this document.",
         )
 
-    prompt = f"""You are an expert document analyst AI. Generate a clear, accurate executive summary for the PDF document '{doc.filename}' ({total_pages} total pages), using the representative excerpts sampled across the beginning, middle, and end of the document.
+    if not GROQ_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI summary service is not configured (missing GROQ_API_KEY).",
+        )
+
+    section_word = "sections" if Path(doc.filepath).suffix.lower() != ".pdf" else "pages"
+
+    def _build_prompt(excerpts: str) -> str:
+        return f"""You are an expert document analyst AI. Generate a clear, thorough, and strictly grounded executive summary for the {doc_kind} '{doc.filename}' ({total_pages} total {section_word}), using ONLY the excerpts below sampled across the entire document.
+
+Rules:
+- Base every claim strictly on the provided excerpts. Do not invent facts, tools, numbers, or conclusions.
+- Capture EVERY distinct tool, platform, example, offer/tip, metric, and upcoming topic mentioned across all pages.
+- Cite page or section numbers inline using `[Page X]` whenever referencing specific facts or findings.
 
 Document Excerpts:
-{sample_text}
+{excerpts}
 
-Provide a structured, concise response using Markdown:
+Provide a structured, well-organized Markdown summary:
 ## 📌 Executive Summary
-(2 clear, well-focused paragraphs summarizing the main subject, findings, and overall conclusions)
+(2 clear paragraphs summarizing the main subject, purpose, findings, and overall conclusions)
 
-## 💡 Key Takeaways & Core Concepts
-- Bullet point 1
-- Bullet point 2
-- Bullet point 3
-- Bullet point 4
-- Bullet point 5
+## 📊 Extracted Key Details & Facts
+- Comprehensive bullet list of every distinct fact, tool, platform, example, metric, tip, and topic covered with `[Page X]` citations
 
-## ❓ Suggested Questions to Ask
-- Question 1
-- Question 2
-- Question 3
+## 💡 Core Takeaways
+- 5 concise takeaways capturing the main insights across the document
+
+## ❓ Suggested Follow-Up Questions
+- 3 specific questions the user can ask about this content
 """
 
+    prompt = _build_prompt(sample_text)
     try:
         llm = ChatGroq(
             model=GROQ_MODEL,
             api_key=GROQ_API_KEY,
-            temperature=0.3,
+            temperature=0.2,
+            max_retries=1,
         )
         res = llm.invoke(prompt)
-        summary_text = res.content
+        summary_text = (getattr(res, "content", "") or "").strip()
+        if not summary_text:
+            raise ValueError("LLM returned an empty summary.")
     except Exception as e:
-        err_str = str(e)
-        if "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str:
+        if _is_rate_limit_err(e) or isinstance(e, ValueError):
             try:
-                compact_prompt = prompt.replace(sample_text, sample_text[:3500])
+                compact_limit = min(5500, max(2500, len(sample_text) // 2))
+                compact_prompt = _build_prompt(sample_text[:compact_limit])
                 res = llm.invoke(compact_prompt)
-                summary_text = res.content
+                summary_text = (getattr(res, "content", "") or "").strip()
+                if not summary_text:
+                    raise ValueError("LLM returned an empty compact summary.")
             except Exception as retry_err:
                 failure("summary_retry_failed", retry_err, document_id)
+                status_code = (
+                    status.HTTP_429_TOO_MANY_REQUESTS
+                    if _is_rate_limit_err(retry_err) or _is_rate_limit_err(e)
+                    else status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
                 raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Summary request exceeded API rate limits. Please try again in a moment.",
+                    status_code=status_code,
+                    detail="AI rate limit reached (tokens per minute). Please wait ~30 seconds and try again.",
                 )
         else:
             failure("summary_failed", e, document_id)
@@ -316,8 +509,6 @@ def remove_document(
 
 def _finish_deletion(db: Session, doc: Document):
     """Called only while holding the pending document row lock."""
-    if not Path(doc.filepath).parent.is_dir():
-        raise HTTPException(503, "Upload storage unavailable. Retry deletion.")
     if not doc.vector_collection_id:
         try:
             doc.vector_collection_id = legacy_collection_id(doc.id, doc.user_id, doc.filepath)
@@ -380,13 +571,13 @@ def reindex_document(
         raise HTTPException(404, "Document file not found")
 
     try:
-        pdf_docs = load_pdf(doc.filepath)
-        updated = document_service.publish_index(db, doc, pdf_docs, create_vectorstore)
+        parsed_docs = _parse_document(doc.filepath)
+        updated = document_service.publish_index(db, doc, parsed_docs, create_vectorstore)
         return DocumentResponse.model_validate(updated)
     except Exception as e:
         failure("reindex_failed", e, document_id)
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to re-index document. Verify the PDF contains extractable text.",
+            detail="Failed to re-index document. Verify the file contains extractable text.",
         )

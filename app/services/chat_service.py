@@ -1,4 +1,6 @@
+import json
 import re
+from collections.abc import Iterator
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -64,8 +66,8 @@ def generate_title(first_message: str) -> str:
         return first_message[:30] + "..." if len(first_message) > 30 else first_message
 
 
-def extract_target_pages(query: str, max_pages: int = 4) -> list[int]:
-    """Extract single page numbers or short page ranges (e.g. 'page 5', 'pages 10-12', 'pages 3 to 5')."""
+def extract_target_pages(query: str, max_pages: int = 10) -> list[int]:
+    """Extract single page numbers or page ranges (e.g. 'page 5', 'pages 10-12', 'pages 1 to 10')."""
     pages: list[int] = []
 
     # Check page ranges like "pages 10-12" or "pages 10 to 12"
@@ -98,6 +100,9 @@ def _is_overview_query(query: str) -> bool:
     overview_markers = (
         "summarize", "summary", "overview", "what is this document about",
         "what is the pdf about", "main topics", "key takeaways", "table of contents",
+        "explain concepts", "concepts mentioned", "key concepts", "all concepts",
+        "all details", "every detail", "full details", "all topics",
+        "explain everything", "what is covered", "topics covered",
     )
     return any(marker in lowered for marker in overview_markers)
 
@@ -214,10 +219,21 @@ def _fetch_page_docs(
         return []
 
 
+def _clean_source_snippet(text: str, max_len: int = 900) -> str:
+    cleaned = re.sub(r"^Page\s+\d+\s+of\s+[^:\n]+:\s*", "", (text or "").strip())
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = cleaned.rfind(" ", 0, max_len + 1)
+    if cut < max_len // 2:
+        cut = max_len
+    return cleaned[:cut].rstrip() + "..."
+
+
 def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
     """Only expose excerpts actually included in this generation attempt."""
     parts = []
-    sources = []
+    sources: list[dict] = []
+    source_index_by_page: dict[tuple, int] = {}
     seen = set()
     for doc in docs:
         filename = doc.metadata.get("filename", "Document")
@@ -236,24 +252,36 @@ def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
         if not excerpt.strip():
             continue
         parts.append(header + excerpt)
-        sources.append({
-            "document_id": source_id,
-            "filename": filename,
-            "page": page,
-            "content": excerpt[:500] + ("..." if len(excerpt) > 500 else ""),
-        })
+
+        snippet = _clean_source_snippet(excerpt, max_len=900)
+        page_key = (source_id, filename, page)
+        if page_key in source_index_by_page:
+            existing = sources[source_index_by_page[page_key]]
+            if snippet and snippet not in existing["content"]:
+                combined = f"{existing['content']}\n\n---\n\n{snippet}"
+                existing["content"] = combined if len(combined) <= 1400 else existing["content"]
+        else:
+            source_index_by_page[page_key] = len(sources)
+            sources.append({
+                "document_id": source_id,
+                "filename": filename,
+                "page": page,
+                "content": snippet,
+            })
         budget = available - len(excerpt)
     return "\n\n".join(parts) or "No relevant context found in uploaded documents.", sources
 
 
-def _run_rag_pipeline(
+def _prepare_rag_context(
     message: str,
     history: list,
     user_id: int | None = None,
     document_id: int | None = None,
     db: Session | None = None,
-) -> tuple[str, list[dict]]:
-    """Retrieve context chunks, enforce token safety budget, and invoke the RAG LLM chain."""
+    folder: str | None = None,
+) -> tuple[list, str, list[dict]]:
+    """Validate document scope, retrieve/rerank chunks, and build the context budget."""
+    clean_folder = folder.strip() if folder and folder.strip() else None
     if db is not None and document_id is not None:
         status = db.scalar(select(Document.status).where(
             Document.user_id == user_id, Document.id == document_id
@@ -270,18 +298,22 @@ def _run_rag_pipeline(
         )
         if document_id is not None:
             query = query.where(Document.id == document_id)
+        elif clean_folder is not None:
+            query = query.where(Document.folder == clean_folder)
         scope = [key or doc_id for doc_id, key in db.execute(query)]
         db.rollback()  # Release the read connection during retrieval.
 
     search_queries = plan_search_queries(message, history)
     primary_query = search_queries[0]
 
+    is_overview = _is_overview_query(primary_query)
+    top_k = 10 if is_overview else 6
     ranked_lists = [
         retrieve_documents(
             query=q,
             user_id=user_id,
             document_id=scope,
-            top_k=6,
+            top_k=top_k,
             search_type="mmr",
         )
         for q in search_queries if scope != []
@@ -289,21 +321,33 @@ def _run_rag_pipeline(
     docs = [] if not ranked_lists else (
         ranked_lists[0]
         if len(ranked_lists) == 1
-        else rerank_with_rrf(ranked_lists, query=primary_query, top_k=6)
+        else rerank_with_rrf(ranked_lists, query=primary_query, top_k=top_k)
     )
 
-    # Smart page / page-range extraction & broad overview intro boosting
+    # Smart page / page-range extraction & broad overview distributed sampling
     target_pages = extract_target_pages(message) or extract_target_pages(primary_query)
-    if not target_pages and _is_overview_query(primary_query):
+    if not target_pages and is_overview:
         target_pages = [1, 2]
+        if db is not None and document_id is not None:
+            page_total = db.scalar(select(Document.page_count).where(
+                Document.user_id == user_id, Document.id == document_id
+            )) or 0
+            if page_total >= 4:
+                sample_count = min(8, page_total)
+                target_pages = []
+                for i in range(sample_count):
+                    p = round(1 + i * (page_total - 1) / (sample_count - 1))
+                    if p not in target_pages:
+                        target_pages.append(p)
 
     if target_pages and scope != []:
+        k_per_page = 1 if len(target_pages) >= 5 else (2 if len(target_pages) > 1 else 4)
         page_specific_docs = _fetch_page_docs(
             query=message,
             pages=target_pages,
             user_id=user_id,
             document_id=scope,
-            k_per_page=3 if len(target_pages) > 1 else 4,
+            k_per_page=k_per_page,
         )
         if page_specific_docs:
             # Prioritize requested pages even when semantic search returned them last.
@@ -313,10 +357,13 @@ def _run_rag_pipeline(
     # Check both retrieval paths against current SQL state before generation.
     if db is not None and docs:
         candidates = {d.metadata.get("document_id") for d in docs}
-        allowed = dict(db.execute(select(Document.id, Document.index_key).where(
+        allowed_query = select(Document.id, Document.index_key).where(
             Document.id.in_([i for i in candidates if isinstance(i, int)]),
             Document.user_id == user_id, Document.status == "indexed",
-        )).all())
+        )
+        if document_id is None and clean_folder is not None:
+            allowed_query = allowed_query.where(Document.folder == clean_folder)
+        allowed = dict(db.execute(allowed_query).all())
         if document_id is not None:
             allowed = {i: key for i, key in allowed.items() if i == document_id}
         docs = [d for d in docs if d.metadata.get("document_id") in allowed
@@ -325,7 +372,33 @@ def _run_rag_pipeline(
 
     if db is not None:
         db.rollback()  # Do not hold locks during inference.
-    context, sources = _build_context(docs, MAX_CONTEXT_CHARS)
+    context_budget = 12000 if (target_pages or is_overview) else MAX_CONTEXT_CHARS
+    context, sources = _build_context(docs, context_budget)
+    return docs, context, sources
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    err_str = str(exc)
+    return "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str
+
+
+def _run_rag_pipeline(
+    message: str,
+    history: list,
+    user_id: int | None = None,
+    document_id: int | None = None,
+    db: Session | None = None,
+    folder: str | None = None,
+) -> tuple[str, list[dict]]:
+    """Retrieve context chunks, enforce token safety budget, and invoke the RAG LLM chain."""
+    docs, context, sources = _prepare_rag_context(
+        message=message,
+        history=history,
+        user_id=user_id,
+        document_id=document_id,
+        db=db,
+        folder=folder,
+    )
 
     try:
         chain = get_chain()
@@ -337,8 +410,7 @@ def _run_rag_pipeline(
             }
         )
     except Exception as e:
-        err_str = str(e)
-        if "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str:
+        if _is_rate_limit_error(e):
             failure("context_retry", e, document_id)
             try:
                 context, sources = _build_context(docs, 2000)
@@ -379,6 +451,7 @@ def generate_response(
     user_id: int,
     conversation_id: int | None = None,
     document_id: int | None = None,
+    folder: str | None = None,
 ):
     recent = []
     if conversation_id is not None:
@@ -389,7 +462,9 @@ def generate_response(
     history = _build_history(recent[::-1])
     # Release the read transaction while waiting for remote inference.
     db.rollback()
-    response, sources = _run_rag_pipeline(message, history, user_id, document_id, db=db)
+    response, sources = _run_rag_pipeline(
+        message, history, user_id, document_id, db=db, folder=folder
+    )
     title = generate_title(message) if conversation_id is None else None
 
     # Save the complete turn or nothing, including a new conversation.
@@ -406,7 +481,11 @@ def generate_response(
 
 
 def regenerate_last_response(
-    db: Session, user_id: int, conversation_id: int, document_id: int | None = None,
+    db: Session,
+    user_id: int,
+    conversation_id: int,
+    document_id: int | None = None,
+    folder: str | None = None,
 ):
     if not get_conversation(db, conversation_id, user_id):
         return None
@@ -421,7 +500,9 @@ def regenerate_last_response(
     prompt = recent[prompt_idx].content
     history = _build_history(recent[prompt_idx + 1:][::-1])
     db.rollback()
-    response, sources = _run_rag_pipeline(prompt, history, user_id, document_id, db=db)
+    response, sources = _run_rag_pipeline(
+        prompt, history, user_id, document_id, db=db, folder=folder
+    )
     if not sources and had_sources:
         raise HTTPException(503, "Could not retrieve supporting documents. Original answer kept.")
 
@@ -434,3 +515,180 @@ def regenerate_last_response(
         touch_conversation(db, conversation)
         return {"response": response, "conversation_id": conversation_id,
                 "title": conversation.title, "sources": sources}
+
+
+def _sse_event(payload: dict) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+def _stream_rag_events(
+    message: str,
+    history: list,
+    docs: list,
+    context: str,
+    sources: list[dict],
+    document_id: int | None,
+    on_complete,
+) -> Iterator[str]:
+    """Shared SSE token streamer with rate-limit fallback and atomic completion callback."""
+    chain = get_chain()
+    chunks: list[str] = []
+    emitted_any = False
+
+    try:
+        for token in chain.stream({
+            "history": history,
+            "context": context,
+            "question": message,
+        }):
+            if token:
+                emitted_any = True
+                chunks.append(token)
+                yield _sse_event({"type": "token", "content": token})
+    except Exception as e:
+        if not emitted_any and _is_rate_limit_error(e):
+            failure("context_retry", e, document_id)
+            try:
+                reduced_context, sources = _build_context(docs, 2000)
+                for token in chain.stream({
+                    "history": [],
+                    "context": reduced_context,
+                    "question": message,
+                }):
+                    if token:
+                        emitted_any = True
+                        chunks.append(token)
+                        yield _sse_event({"type": "token", "content": token})
+            except Exception as retry_err:
+                failure("generation_retry_failed", retry_err, document_id)
+                yield _sse_event({"type": "error", "detail": "Generation limit reached. Please retry later."})
+                return
+        else:
+            failure("generation_failed", e, document_id)
+            yield _sse_event({"type": "error", "detail": "Answer generation unavailable. Please retry."})
+            return
+
+    full_response = "".join(chunks)
+    if not full_response.strip():
+        yield _sse_event({"type": "error", "detail": "Empty answer. Please retry."})
+        return
+
+    try:
+        done_payload = on_complete(full_response, sources)
+        yield _sse_event({"type": "done", **done_payload})
+    except HTTPException as http_err:
+        yield _sse_event({"type": "error", "detail": http_err.detail})
+    except Exception as save_err:
+        failure("stream_save_failed", save_err, document_id)
+        yield _sse_event({"type": "error", "detail": "Failed to save streamed response. Please retry."})
+
+
+def stream_response(
+    db: Session,
+    message: str,
+    user_id: int,
+    conversation_id: int | None = None,
+    document_id: int | None = None,
+    folder: str | None = None,
+) -> Iterator[str]:
+    """Stream RAG tokens as Server-Sent Events and persist the completed turn."""
+    recent = []
+    if conversation_id is not None:
+        if not get_conversation(db, conversation_id, user_id):
+            raise HTTPException(404, "Conversation not found")
+        recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES).all()
+    latest_id = recent[0].id if recent else None
+    history = _build_history(recent[::-1])
+    db.rollback()
+
+    docs, context, sources = _prepare_rag_context(
+        message=message,
+        history=history,
+        user_id=user_id,
+        document_id=document_id,
+        db=db,
+        folder=folder,
+    )
+
+    def _complete_turn(full_response: str, final_sources: list[dict]) -> dict:
+        title = generate_title(message) if conversation_id is None else None
+        with db.begin():
+            if conversation_id is None:
+                conversation = create_conversation(db, user_id, title)
+            else:
+                conversation = _lock_unchanged(db, user_id, conversation_id, latest_id)
+            save_message(db, conversation.id, "user", message)
+            save_message(db, conversation.id, "assistant", full_response, final_sources)
+            touch_conversation(db, conversation)
+            return {
+                "conversation_id": conversation.id,
+                "title": conversation.title,
+                "sources": final_sources,
+            }
+
+    return _stream_rag_events(
+        message=message,
+        history=history,
+        docs=docs,
+        context=context,
+        sources=sources,
+        document_id=document_id,
+        on_complete=_complete_turn,
+    )
+
+
+def stream_regenerate_last_response(
+    db: Session,
+    user_id: int,
+    conversation_id: int,
+    document_id: int | None = None,
+    folder: str | None = None,
+) -> Iterator[str] | None:
+    """Stream regenerated reply as SSE and replace the previous assistant answer atomically."""
+    if not get_conversation(db, conversation_id, user_id):
+        return None
+    recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES + 2).all()
+    prompt_idx = next((i for i, msg in enumerate(recent) if msg.role == "user"), None)
+    if prompt_idx is None:
+        raise ValueError("No recent user prompt found to regenerate.")
+
+    latest_id = recent[0].id
+    previous_ids = [msg.id for msg in recent[:prompt_idx]]
+    had_sources = any(msg.sources for msg in recent[:prompt_idx])
+    prompt = recent[prompt_idx].content
+    history = _build_history(recent[prompt_idx + 1:][::-1])
+    db.rollback()
+
+    docs, context, sources = _prepare_rag_context(
+        message=prompt,
+        history=history,
+        user_id=user_id,
+        document_id=document_id,
+        db=db,
+        folder=folder,
+    )
+    if not sources and had_sources:
+        raise HTTPException(503, "Could not retrieve supporting documents. Original answer kept.")
+
+    def _complete_regenerate(full_response: str, final_sources: list[dict]) -> dict:
+        with db.begin():
+            conversation = _lock_unchanged(db, user_id, conversation_id, latest_id)
+            save_message(db, conversation_id, "assistant", full_response, final_sources)
+            if previous_ids:
+                db.query(Message).filter(Message.id.in_(previous_ids)).delete(synchronize_session=False)
+            touch_conversation(db, conversation)
+            return {
+                "conversation_id": conversation_id,
+                "title": conversation.title,
+                "sources": final_sources,
+            }
+
+    return _stream_rag_events(
+        message=prompt,
+        history=history,
+        docs=docs,
+        context=context,
+        sources=sources,
+        document_id=document_id,
+        on_complete=_complete_regenerate,
+    )

@@ -35,3 +35,18 @@ ALLOWED_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origi
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "app/data/documents")
 CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "app/data/chroma_db")
 MAX_UPLOAD_SIZE_BYTES = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50")) * 1024 * 1024
+
+USER_STORAGE_LIMIT_BYTES = int(os.getenv("USER_STORAGE_LIMIT_MB", "250")) * 1024 * 1024
+USER_DOCUMENT_LIMIT = int(os.getenv("USER_DOCUMENT_LIMIT", "100"))
+USER_DAILY_QUERY_LIMIT = int(os.getenv("USER_DAILY_QUERY_LIMIT", "200"))
+
+_default_frontend = next(
+    (origin for origin in ALLOWED_ORIGINS if origin != "*"),
+    "http://localhost:5173",
+)
+FRONTEND_URL = os.getenv("FRONTEND_URL", _default_frontend).rstrip("/")
+SMTP_HOST = os.getenv("SMTP_HOST")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD")
+SMTP_FROM = os.getenv("SMTP_FROM") or SMTP_USER or "noreply@ai-knowledge-assistant.local"

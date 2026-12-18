@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useChatStore } from '../store/chatStore';
 import { useThemeStore } from '../store/themeStore';
@@ -15,9 +16,12 @@ import {
   Sun,
   Moon,
   Palette,
+  Mail,
+  Gauge,
 } from 'lucide-react';
 import { authService } from '../services/auth';
 import { chatService } from '../services/chat';
+import type { UserUsage } from '../types';
 
 export const Settings: React.FC = () => {
   const { user, logout, updateUser } = useAuthStore();
@@ -39,6 +43,39 @@ export const Settings: React.FC = () => {
       Object.values(timers).forEach(clearTimeout);
     };
   }, []);
+
+  // ── Usage & Quotas ────────────────────────────────────────
+  const [usage, setUsage] = useState<UserUsage | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    authService.getUsage().then((data) => {
+      if (active) setUsage(data);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  // ── Email Verification ────────────────────────────────────
+  const [verifyStatus, setVerifyStatus] = useState<'idle' | 'sending' | 'sent' | 'err'>('idle');
+  const [verifyMsg, setVerifyMsg] = useState('');
+  const [devVerifyUrl, setDevVerifyUrl] = useState('');
+
+  const handleSendVerification = async () => {
+    setVerifyStatus('sending');
+    setVerifyMsg('');
+    setDevVerifyUrl('');
+    try {
+      const res = await authService.resendVerification();
+      setVerifyStatus('sent');
+      setVerifyMsg(res.message);
+      if (res.dev_verify_url) {
+        setDevVerifyUrl(res.dev_verify_url);
+      }
+    } catch (e: any) {
+      setVerifyStatus('err');
+      setVerifyMsg(e.response?.data?.detail || 'Failed to send verification link.');
+    }
+  };
 
   // ── Edit Profile ──────────────────────────────────────────
   const [name, setName] = useState(user?.name || '');
@@ -177,11 +214,55 @@ export const Settings: React.FC = () => {
           <div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-white">{user?.name}</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
-            <span className="inline-block mt-1 text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
-              Active Member
-            </span>
+            <div className="flex flex-wrap items-center gap-2 mt-1">
+              <span className="inline-block text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
+                Active Member
+              </span>
+              {user?.is_verified ? (
+                <span className="inline-flex items-center gap-1 text-[10px] bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 px-2 py-0.5 rounded-full font-semibold">
+                  <CheckCircle2 className="w-3 h-3" /> Email Verified
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={verifyStatus === 'sending'}
+                  onClick={handleSendVerification}
+                  className="inline-flex items-center gap-1 text-[10px] bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 px-2.5 py-0.5 rounded-full font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Mail className="w-3 h-3" />
+                  {verifyStatus === 'sending' ? 'Sending...' : 'Verify Email'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
+
+        {verifyStatus !== 'idle' && (
+          <div
+            className={`p-3 rounded-xl text-xs space-y-1.5 ${
+              verifyStatus === 'err'
+                ? 'bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400'
+                : 'bg-indigo-500/10 border border-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+            }`}
+          >
+            <p>{verifyMsg}</p>
+            {devVerifyUrl && (
+              <Link
+                to={(() => {
+                  try {
+                    const u = new URL(devVerifyUrl);
+                    return u.pathname + u.search;
+                  } catch {
+                    return devVerifyUrl;
+                  }
+                })()}
+                className="inline-block underline font-semibold"
+              >
+                Click here to verify email now (Local Dev)
+              </Link>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-200 dark:border-white/10 text-xs">
           <div>
@@ -196,6 +277,58 @@ export const Settings: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* ── Usage & Quotas ─────────────────────────────────── */}
+      {usage && (
+        <div className="glass-panel p-6 rounded-2xl border border-slate-200 dark:border-white/10 space-y-4">
+          <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+            <Gauge className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+            Usage & Quotas
+          </h3>
+          <div className="space-y-3 text-xs">
+            <div>
+              <div className="flex justify-between text-slate-600 dark:text-slate-300 mb-1">
+                <span>Documents</span>
+                <span className="font-semibold">{usage.documents_used} / {usage.documents_limit}</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-indigo-500 rounded-full transition-all"
+                  style={{ width: `${Math.min(100, Math.round((usage.documents_used / Math.max(1, usage.documents_limit)) * 100))}%` }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-slate-600 dark:text-slate-300 mb-1">
+                <span>Storage Used</span>
+                <span className="font-semibold">
+                  {(usage.storage_bytes_used / (1024 * 1024)).toFixed(2)} MB / {Math.round(usage.storage_bytes_limit / (1024 * 1024))} MB
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-amber-500 rounded-full transition-all"
+                  style={{ width: `${Math.min(100, Math.round((usage.storage_bytes_used / Math.max(1, usage.storage_bytes_limit)) * 100))}%` }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-slate-600 dark:text-slate-300 mb-1">
+                <span>Daily AI Queries (UTC)</span>
+                <span className="font-semibold">{usage.queries_today} / {usage.queries_daily_limit}</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-cyan-500 rounded-full transition-all"
+                  style={{ width: `${Math.min(100, Math.round((usage.queries_today / Math.max(1, usage.queries_daily_limit)) * 100))}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Appearance ─────────────────────────────────────── */}
       <div className="glass-panel p-6 rounded-2xl border border-slate-200 dark:border-white/10 space-y-4">

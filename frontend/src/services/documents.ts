@@ -27,11 +27,29 @@ export const documentService = {
     return response.data;
   },
 
-  async uploadDocument(file: File): Promise<Document> {
+  async uploadDocument(file: File, folder?: string | null): Promise<Document> {
     const formData = new FormData();
     formData.append('file', file);
+    if (folder && folder.trim()) {
+      formData.append('folder', folder.trim());
+    }
 
     const response = await api.post<Document>('/documents/upload', formData);
+    return response.data;
+  },
+
+  async uploadFromUrl(url: string, folder?: string | null): Promise<Document> {
+    const response = await api.post<Document>('/documents/from-url', {
+      url,
+      folder: folder?.trim() || null,
+    });
+    return response.data;
+  },
+
+  async updateFolder(documentId: number, folder: string | null): Promise<Document> {
+    const response = await api.patch<Document>(`/documents/${documentId}/folder`, {
+      folder: folder?.trim() || null,
+    });
     return response.data;
   },
 

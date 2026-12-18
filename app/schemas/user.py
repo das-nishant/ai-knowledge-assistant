@@ -29,6 +29,7 @@ class UserResponse(BaseModel):
     id: int
     name: str
     email: EmailStr
+    is_verified: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -52,3 +53,25 @@ class UpdateProfileRequest(BaseModel):
     @classmethod
     def validate_name(cls, v: str) -> str:
         return _validate_non_empty_name(v)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=10)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(..., min_length=10)
+
+
+class UserUsageResponse(BaseModel):
+    documents_used: int
+    documents_limit: int
+    storage_bytes_used: int
+    storage_bytes_limit: int
+    queries_today: int
+    queries_daily_limit: int

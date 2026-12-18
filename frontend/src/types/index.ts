@@ -2,6 +2,7 @@ export interface User {
   id: number;
   name: string;
   email: string;
+  is_verified?: boolean;
   created_at: string;
 }
 
@@ -11,6 +12,7 @@ export interface Document {
   file_size: number;
   page_count: number;
   status: 'indexed' | 'processing' | 'failed' | 'deleting';
+  folder?: string | null;
   uploaded_at: string;
 }
 
@@ -48,9 +50,25 @@ export interface Conversation {
 export interface ConversationDetail {
   id: number;
   title: string;
+  share_token?: string | null;
   created_at: string;
   updated_at: string;
   messages: Message[];
+}
+
+export interface SharedConversation {
+  title: string;
+  created_at: string;
+  messages: Message[];
+}
+
+export interface UserUsage {
+  documents_used: number;
+  documents_limit: number;
+  storage_bytes_used: number;
+  storage_bytes_limit: number;
+  queries_today: number;
+  queries_daily_limit: number;
 }
 
 export interface AuthResponse {

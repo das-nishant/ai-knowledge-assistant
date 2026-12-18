@@ -11,6 +11,7 @@ def create_document(
     page_count: int = 0,
     status: str = "indexed",
     vector_collection_id: str | None = None,
+    folder: str | None = None,
 ) -> Document:
     document = Document(
         filename=filename,
@@ -20,6 +21,7 @@ def create_document(
         page_count=page_count,
         status=status,
         vector_collection_id=vector_collection_id,
+        folder=folder,
     )
 
     db.add(document)
@@ -29,12 +31,19 @@ def create_document(
     return document
 
 
-def documents_query(db: Session, user_id: int | None = None, search: str | None = None):
+def documents_query(
+    db: Session,
+    user_id: int | None = None,
+    search: str | None = None,
+    folder: str | None = None,
+):
     query = db.query(Document)
     if user_id is not None:
         query = query.filter(Document.user_id == user_id)
     if search:
         query = query.filter(Document.filename.icontains(search, autoescape=True))
+    if folder:
+        query = query.filter(Document.folder == folder)
     return query.order_by(Document.uploaded_at.desc(), Document.id.desc())
 
 

@@ -201,13 +201,13 @@ class ApiIntegrationTests(unittest.TestCase):
     def test_document_upload_collision_validation_and_background_status(self):
         headers, _ = self._register_and_auth_headers()
 
-        # Non-PDF rejected
-        res_txt = self.client.post(
+        # Unsupported extension rejected
+        res_unsupported = self.client.post(
             "/documents/upload",
-            files={"file": ("notes.txt", b"hello", "text/plain")},
+            files={"file": ("script.exe", b"hello", "application/octet-stream")},
             headers=headers,
         )
-        self.assertEqual(res_txt.status_code, 400)
+        self.assertEqual(res_unsupported.status_code, 400)
 
         # Empty PDF rejected
         res_empty = self.client.post(

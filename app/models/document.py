@@ -22,6 +22,7 @@ class Document(Base):
     vector_collection_id = Column(String, nullable=True)
     status = Column(String, default="indexed")
     index_key = Column(String, nullable=True)
+    folder = Column(String, nullable=True)
     uploaded_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),

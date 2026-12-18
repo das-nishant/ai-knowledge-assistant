@@ -33,10 +33,12 @@ const clearSessionCaches = () => {
   localStorage.removeItem('user');
   useChatStore.getState().clearAllConversations();
   useChatStore.getState().setSelectedDocumentId(null);
+  useChatStore.getState().setSelectedFolder(null);
   useDocumentStore.getState().reset();
 };
 
 const savedToken = localStorage.getItem('token');
+let userRevision = 0;
 
 export const useAuthStore = create<AuthState>((set) => ({
   user: parseStoredUser(),
@@ -45,17 +47,20 @@ export const useAuthStore = create<AuthState>((set) => ({
   isLoading: false,
 
   login: (token: string, user: User) => {
+    userRevision++;
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
     set({ token, user, isAuthenticated: true });
   },
 
   updateUser: (user: User) => {
+    userRevision++;
     localStorage.setItem('user', JSON.stringify(user));
     set({ user });
   },
 
   logout: () => {
+    userRevision++;
     clearSessionCaches();
     set({ token: null, user: null, isAuthenticated: false, isLoading: false });
   },
@@ -67,10 +72,15 @@ export const useAuthStore = create<AuthState>((set) => ({
       return;
     }
     const signal = sessionSignal();
+    const requestRev = userRevision;
     set({ isLoading: true });
     try {
       const user = await authService.getMe();
       if (signal.aborted) return;
+      if (requestRev !== userRevision) {
+        set({ isLoading: false });
+        return;
+      }
       localStorage.setItem('user', JSON.stringify(user));
       set({ user, isAuthenticated: true, isLoading: false });
     } catch {

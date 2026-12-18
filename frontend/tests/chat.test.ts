@@ -3,7 +3,12 @@ import { useChatStore } from '../src/store/chatStore';
 import { chatService } from '../src/services/chat';
 
 vi.mock('../src/services/chat', () => ({
-  chatService: { getConversationDetail: vi.fn(), sendMessage: vi.fn() },
+  chatService: {
+    getConversationDetail: vi.fn(),
+    getConversations: vi.fn(() => Promise.resolve({ items: [], total: 0 })),
+    sendMessage: vi.fn(),
+    streamMessage: vi.fn(),
+  },
 }));
 const state = useChatStore.getState;
 
@@ -32,10 +37,10 @@ it('does not restore messages after logout', async () => {
 
 it('does not append an old reply to a new chat', async () => {
   const reply = Promise.withResolvers<any>();
-  vi.mocked(chatService.sendMessage).mockReturnValueOnce(reply.promise);
+  vi.mocked(chatService.streamMessage).mockReturnValueOnce(reply.promise);
   const pending = state().sendMessage('hello');
   state().startNewChat();
-  reply.resolve({ conversation_id: 1, response: 'old' });
+  reply.resolve({ conversation_id: 1, response: 'old', sources: [] });
   await pending;
   expect(state().messages).toEqual([]);
   expect(state().currentConversationId).toBeNull();
@@ -43,7 +48,7 @@ it('does not append an old reply to a new chat', async () => {
 
 it('removes the optimistic message and retains a failed question for editing', async () => {
   state().startNewChat();
-  vi.mocked(chatService.sendMessage).mockRejectedValueOnce({
+  vi.mocked(chatService.streamMessage).mockRejectedValueOnce({
     response: { data: { detail: [{ msg: 'validation failed' }] } },
   });
   await state().sendMessage('explain chapter 2');
@@ -57,7 +62,7 @@ it('removes the optimistic message and retains a failed question for editing', a
 
 it('does not restore a rejected prompt into another chat', async () => {
   const reply = Promise.withResolvers<never>();
-  vi.mocked(chatService.sendMessage).mockReturnValueOnce(reply.promise);
+  vi.mocked(chatService.streamMessage).mockReturnValueOnce(reply.promise);
   const pending = state().sendMessage('old question');
   state().startNewChat();
   reply.reject(new Error('offline'));

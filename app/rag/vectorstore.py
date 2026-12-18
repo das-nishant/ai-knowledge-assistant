@@ -6,7 +6,7 @@ from langchain_chroma import Chroma
 
 from app.core.events import failure
 from app.core.config import CHROMA_PERSIST_DIR
-from app.rag.loader import load_pdf
+from app.rag.loader import load_document
 from app.rag.splitter import split_documents
 from app.rag.embeddings import get_embedding_model
 
@@ -38,7 +38,7 @@ def create_vectorstore(
 
     # Use pre-loaded documents if provided, otherwise load from disk
     if documents is None:
-        documents = load_pdf(file_path)
+        documents = load_document(file_path)
 
     if not documents:
         raise ValueError(f"No readable pages found in '{clean_filename}'.")

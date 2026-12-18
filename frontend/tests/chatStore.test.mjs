@@ -30,17 +30,18 @@ test('slow detail response cannot overwrite the next conversation', async () => 
 
 test('late answer and failed regeneration cannot overwrite a different view', async () => {
   chatService.getConversationDetail = async (id) => conversation(id);
+  chatService.getConversations = async () => ({ items: [], total: 0 });
   const slow = Promise.withResolvers();
-  chatService.sendMessage = () => slow.promise;
+  chatService.streamMessage = () => slow.promise;
   state().startNewChat();
   const send = state().sendMessage('old question');
   await state().selectConversation(3);
-  slow.resolve({ conversation_id: 4, response: 'old answer' });
+  slow.resolve({ conversation_id: 4, response: 'old answer', sources: [] });
   await send;
   assert.equal(state().currentConversationId, 3);
   assert.deepEqual(state().messages, conversation(3).messages);
   const retry = Promise.withResolvers();
-  chatService.regenerateMessage = () => retry.promise;
+  chatService.streamRegenerateMessage = () => retry.promise;
   const regenerate = state().regenerateLastMessage();
   state().startNewChat();
   retry.reject(new Error('failed'));
@@ -90,7 +91,7 @@ test('loading older messages prepends the previous page and export fetches every
 
 test('a rejected chat turn removes only the optimistic question', async () => {
   state().startNewChat();
-  chatService.sendMessage = async () => { throw new Error('offline'); };
+  chatService.streamMessage = async () => { throw new Error('offline'); };
   await state().sendMessage('test');
   assert.deepEqual(state().messages, []);
   assert.equal(state().isSending, false);

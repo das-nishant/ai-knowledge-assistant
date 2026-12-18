@@ -1,10 +1,12 @@
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.api.pagination import Pagination
 from app.api.deps import get_current_user
-from app.models.user import User
+from app.models import Conversation, User
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -14,8 +16,16 @@ from app.schemas.chat import (
     MessageResponse,
     CitationSource,
     RegenerateRequest,
+    ShareLinkResponse,
+    SharedConversationResponse,
 )
-from app.services.chat_service import generate_response, regenerate_last_response
+from app.services.chat_service import (
+    generate_response,
+    regenerate_last_response,
+    stream_regenerate_last_response,
+    stream_response,
+)
+from app.services.usage_service import enforce_query_quota
 from app.repositories.conversation_repository import (
     conversations_query,
     get_conversation,
@@ -57,12 +67,14 @@ def chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_query_quota(db, current_user.id)
     result = generate_response(
         db=db,
         message=request.message,
         user_id=current_user.id,
         conversation_id=request.conversation_id,
         document_id=request.document_id,
+        folder=request.folder,
     )
 
     return ChatResponse(
@@ -73,6 +85,32 @@ def chat(
     )
 
 
+@router.post("/chat/stream")
+def chat_stream(
+    request: ChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    enforce_query_quota(db, current_user.id)
+    generator = stream_response(
+        db=db,
+        message=request.message,
+        user_id=current_user.id,
+        conversation_id=request.conversation_id,
+        document_id=request.document_id,
+        folder=request.folder,
+    )
+    return StreamingResponse(
+        generator,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post("/conversations/{conversation_id}/regenerate", response_model=ChatResponse)
 def regenerate_conversation_reply(
     conversation_id: int,
@@ -80,12 +118,14 @@ def regenerate_conversation_reply(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_query_quota(db, current_user.id)
     try:
         result = regenerate_last_response(
             db=db,
             user_id=current_user.id,
             conversation_id=conversation_id,
             document_id=body.document_id if body else None,
+            folder=body.folder if body else None,
         )
     except ValueError as e:
         raise HTTPException(
@@ -104,6 +144,45 @@ def regenerate_conversation_reply(
         conversation_id=result["conversation_id"],
         title=result["title"],
         sources=_format_sources(result["sources"]),
+    )
+
+
+@router.post("/conversations/{conversation_id}/regenerate/stream")
+def regenerate_conversation_reply_stream(
+    conversation_id: int,
+    body: RegenerateRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    enforce_query_quota(db, current_user.id)
+    try:
+        generator = stream_regenerate_last_response(
+            db=db,
+            user_id=current_user.id,
+            conversation_id=conversation_id,
+            document_id=body.document_id if body else None,
+            folder=body.folder if body else None,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+    if generator is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    return StreamingResponse(
+        generator,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -165,6 +244,7 @@ def get_conversation_detail(
     return ConversationDetailResponse(
         id=conv.id,
         title=conv.title or "New Conversation",
+        share_token=conv.share_token,
         created_at=conv.created_at,
         updated_at=conv.updated_at,
         messages=formatted_msgs,
@@ -222,3 +302,67 @@ def clear_all_conversations(
 ):
     count = delete_all_conversations_by_user(db=db, user_id=current_user.id)
     return {"message": f"Successfully deleted {count} conversations", "deleted_count": count}
+
+
+@router.post("/conversations/{conversation_id}/share", response_model=ShareLinkResponse)
+def create_share_link(
+    conversation_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    conv = get_conversation(db=db, conversation_id=conversation_id, user_id=current_user.id)
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    if not conv.share_token:
+        conv.share_token = secrets.token_urlsafe(16)
+        db.commit()
+        db.refresh(conv)
+
+    return ShareLinkResponse(
+        conversation_id=conv.id,
+        share_token=conv.share_token,
+        share_path=f"/share/{conv.share_token}",
+    )
+
+
+@router.delete("/conversations/{conversation_id}/share")
+def revoke_share_link(
+    conversation_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    conv = get_conversation(db=db, conversation_id=conversation_id, user_id=current_user.id)
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    conv.share_token = None
+    db.commit()
+    return {"message": "Share link revoked"}
+
+
+@router.get("/shared/{share_token}", response_model=SharedConversationResponse)
+def get_shared_conversation(
+    share_token: str,
+    db: Session = Depends(get_db),
+):
+    conv = db.query(Conversation).filter(Conversation.share_token == share_token).first()
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared conversation not found or link revoked")
+
+    msgs = messages_query(db, conv.id).all()[::-1]
+    formatted_msgs = [
+        MessageResponse(
+            id=m.id,
+            role=m.role,
+            content=m.content,
+            sources=_format_sources(m.sources) if isinstance(m.sources, list) else None,
+            created_at=m.created_at,
+        )
+        for m in msgs
+    ]
+    return SharedConversationResponse(
+        title=conv.title or "Shared Conversation",
+        created_at=conv.created_at,
+        messages=formatted_msgs,
+    )

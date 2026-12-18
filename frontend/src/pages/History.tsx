@@ -5,6 +5,7 @@ import { Pager } from '../components/common/Pager';
 import { PAGE_SIZE } from '../services/pagination';
 import type { Conversation } from '../types';
 import { chatService } from '../services/chat';
+import { downloadMarkdownFile, formatConversationMarkdown } from '../utils/export';
 import {
   History as HistoryIcon,
   MessageSquare,
@@ -16,6 +17,7 @@ import {
   MessageSquarePlus,
   AlertCircle,
   X,
+  Download,
 } from 'lucide-react';
 
 export const History: React.FC = () => {
@@ -65,6 +67,16 @@ export const History: React.FC = () => {
   const handleSelect = (id: number) => {
     selectConversation(id);
     navigate('/chat');
+  };
+
+  const handleExportConversation = async (conv: Conversation) => {
+    try {
+      const fullMessages = await chatService.getFullConversation(conv.id);
+      const title = conv.title || 'New Conversation';
+      downloadMarkdownFile(title, formatConversationMarkdown(title, fullMessages));
+    } catch {
+      setClearError('Could not export this conversation.');
+    }
   };
 
   const handleSaveRename = (id: number) => {
@@ -197,6 +209,13 @@ export const History: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={() => handleExportConversation(conv)}
+                      title="Export Markdown (.md)"
+                      className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       onClick={() => {
                         setEditingId(conv.id);

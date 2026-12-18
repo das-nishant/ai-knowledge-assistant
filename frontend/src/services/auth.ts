@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AuthResponse, User } from '../types';
+import type { AuthResponse, User, UserUsage } from '../types';
 
 export const authService = {
   async register(name: string, email: string, password: string): Promise<AuthResponse> {
@@ -34,6 +34,38 @@ export const authService = {
       current_password,
       new_password,
     });
+    return response.data;
+  },
+
+  async forgotPassword(email: string): Promise<{ message: string; dev_reset_url?: string }> {
+    const response = await api.post<{ message: string; dev_reset_url?: string }>('/auth/forgot-password', {
+      email,
+    });
+    return response.data;
+  },
+
+  async resetPassword(token: string, new_password: string): Promise<{ message: string }> {
+    const response = await api.post<{ message: string }>('/auth/reset-password', {
+      token,
+      new_password,
+    });
+    return response.data;
+  },
+
+  async resendVerification(): Promise<{ message: string; already_verified?: boolean; dev_verify_url?: string }> {
+    const response = await api.post<{ message: string; already_verified?: boolean; dev_verify_url?: string }>(
+      '/auth/resend-verification'
+    );
+    return response.data;
+  },
+
+  async verifyEmail(token: string): Promise<User> {
+    const response = await api.post<User>('/auth/verify-email', { token });
+    return response.data;
+  },
+
+  async getUsage(): Promise<UserUsage> {
+    const response = await api.get<UserUsage>('/auth/usage');
     return response.data;
   },
 };

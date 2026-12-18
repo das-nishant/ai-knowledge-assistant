@@ -7,6 +7,11 @@ import { useChatStore } from '../store/chatStore';
 import { useDocumentStore } from '../store/documentStore';
 import type { CitationSource } from '../types';
 import {
+  downloadMarkdownFile,
+  exportMarkdownAsPdf,
+  formatConversationMarkdown,
+} from '../utils/export';
+import {
   Send,
   Bot,
   User as UserIcon,
@@ -22,10 +27,60 @@ import {
   X,
   RotateCcw,
   AlertCircle,
+  ListChecks,
+  HelpCircle,
+  Lightbulb,
+  Share2,
 } from 'lucide-react';
 
-function sourceLabel(source: CitationSource) {
-  return source.document_id == null ? source.filename : source.filename + ' (#' + source.document_id + ')';
+const QUICK_MODES = [
+  {
+    id: 'summarize',
+    label: 'Summarize',
+    icon: Sparkles,
+    prompt:
+      'Provide a clear, structured summary of the key topics, main findings, and conclusions from the selected document(s).',
+  },
+  {
+    id: 'quiz',
+    label: 'Quiz Me',
+    icon: HelpCircle,
+    prompt:
+      'Create a 5-question multiple-choice quiz based on the selected document(s) to test my understanding, with the answer key at the bottom.',
+  },
+  {
+    id: 'actions',
+    label: 'Action Items',
+    icon: ListChecks,
+    prompt:
+      'Extract all action items, tasks, deadlines, and key dates mentioned in the selected document(s) as a structured checklist.',
+  },
+  {
+    id: 'explain',
+    label: 'Explain Simply',
+    icon: Lightbulb,
+    prompt:
+      'Explain the core concepts in the selected document(s) in simple, beginner-friendly language with clear examples.',
+  },
+] as const;
+
+function cleanCitationText(text: string): string {
+  return text.replace(/^Page\s+\d+\s+of\s+[^:\n]+:\s*/i, '').trim();
+}
+
+function deduplicateSources(sources: CitationSource[]): CitationSource[] {
+  const byKey = new Map<string, CitationSource>();
+  for (const src of sources) {
+    const cleanContent = cleanCitationText(src.content);
+    const key = `${src.document_id ?? ''}:${src.filename}:${src.page ?? ''}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, { ...src, content: cleanContent });
+    } else if (cleanContent && !existing.content.includes(cleanContent)) {
+      existing.content = `${existing.content}\n\n${cleanContent}`;
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 export const Chat: React.FC = () => {
@@ -35,13 +90,16 @@ export const Chat: React.FC = () => {
     hasOlder,
     currentTitle,
     currentConversationId,
+    currentShareToken,
     selectedDocumentId,
+    selectedFolder,
     isSending,
     isLoadingMessages,
     failedPrompt,
     error,
     clearError,
     setSelectedDocumentId,
+    setSelectedFolder,
     sendMessage,
     regenerateLastMessage,
     startNewChat,
@@ -56,6 +114,9 @@ export const Chat: React.FC = () => {
   const [isRenaming, setIsRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [copiedCitation, setCopiedCitation] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -64,23 +125,26 @@ export const Chat: React.FC = () => {
   }, [fetchDocuments]);
 
   useEffect(() => {
-    if (
-      hasLoadedDocuments &&
-      selectedDocumentId !== null &&
-      !documents.some((doc) => doc.id === selectedDocumentId)
-    ) {
+    if (!hasLoadedDocuments) return;
+    if (selectedDocumentId !== null && !documents.some((doc) => doc.id === selectedDocumentId)) {
       setSelectedDocumentId(null);
     }
-  }, [documents, hasLoadedDocuments, selectedDocumentId, setSelectedDocumentId]);
+    if (selectedFolder !== null && !documents.some((doc) => doc.folder === selectedFolder)) {
+      setSelectedFolder(null);
+    }
+  }, [documents, hasLoadedDocuments, selectedDocumentId, selectedFolder, setSelectedDocumentId, setSelectedFolder]);
 
   const latestMessageId = messages.at(-1)?.id;
+  const latestMessageLength = messages.at(-1)?.content.length ?? 0;
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [latestMessageId, isSending]);
+    messagesEndRef.current?.scrollIntoView({ behavior: isSending ? 'auto' : 'smooth' });
+  }, [latestMessageId, latestMessageLength, isSending]);
 
   useEffect(() => {
     setActiveCitation(null);
     setIsRenaming(false);
+    setShareOpen(false);
+    setShareCopied(false);
   }, [currentConversationId]);
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -113,9 +177,48 @@ export const Chat: React.FC = () => {
     }
   };
 
-  const exportChatToMarkdown = async () => {
+  const handleShareToggle = async () => {
+    if (!currentConversationId || isSharing) return;
+    if (currentShareToken) {
+      setShareOpen((prev) => !prev);
+      return;
+    }
+    setIsSharing(true);
+    try {
+      const res = await chatService.createShareLink(currentConversationId);
+      useChatStore.setState({ currentShareToken: res.share_token });
+      setShareOpen(true);
+    } catch {
+      useChatStore.setState({ error: 'Could not create share link.' });
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleCopyShareUrl = () => {
+    if (!currentShareToken) return;
+    const url = `${window.location.origin}/share/${currentShareToken}`;
+    navigator.clipboard.writeText(url);
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 2000);
+  };
+
+  const handleRevokeShare = async () => {
+    if (!currentConversationId || isSharing) return;
+    setIsSharing(true);
+    try {
+      await chatService.revokeShareLink(currentConversationId);
+      useChatStore.setState({ currentShareToken: null });
+      setShareOpen(false);
+    } catch {
+      useChatStore.setState({ error: 'Could not revoke share link.' });
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleExportChat = async (format: 'md' | 'pdf') => {
     if (messages.length === 0) return;
-    let mdContent = `# AI Knowledge Assistant Chat Export\n**Title:** ${currentTitle || 'Conversation'}\n**Date:** ${new Date().toLocaleString()}\n\n---\n\n`;
     let exported = messages;
     if (hasOlder && currentConversationId) {
       try {
@@ -125,27 +228,16 @@ export const Chat: React.FC = () => {
         return;
       }
     }
-    exported.forEach((msg) => {
-      const role = msg.role === 'user' ? '👤 User' : '🤖 AI Assistant';
-      mdContent += `### ${role}\n${msg.content}\n\n`;
-      if (msg.sources && msg.sources.length > 0) {
-        mdContent += `*Retrieved Sources:*\n`;
-        msg.sources.forEach((src) => {
-          mdContent += `- ${sourceLabel(src)} (Page ${src.page || 'N/A'})\n`;
-        });
-        mdContent += `\n`;
+    const title = currentTitle || 'Conversation';
+    const mdContent = formatConversationMarkdown(title, exported);
+    if (format === 'md') {
+      downloadMarkdownFile(title || 'chat_export', mdContent);
+    } else {
+      const opened = exportMarkdownAsPdf(title, mdContent);
+      if (!opened) {
+        useChatStore.setState({ error: 'Please allow pop-ups to export as PDF.' });
       }
-      mdContent += `---\n\n`;
-    });
-
-    const blob = new Blob([mdContent], { type: 'text/markdown;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${(currentTitle || 'chat_export').replace(/[^a-z0-9]/gi, '_')}.md`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    }
   };
 
   const handleRegenerateLast = () => {
@@ -153,6 +245,16 @@ export const Chat: React.FC = () => {
       regenerateLastMessage();
     }
   };
+
+  const availableFolders = Array.from(
+    new Set(documents.map((d) => d.folder).filter((f): f is string => Boolean(f)))
+  ).sort();
+
+  const scopeValue = selectedFolder
+    ? `folder:${selectedFolder}`
+    : selectedDocumentId
+      ? `doc:${selectedDocumentId}`
+      : '';
 
   return (
     <div className="h-[calc(100vh-6.5rem)] flex flex-col glass-panel rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden relative">
@@ -211,32 +313,76 @@ export const Chat: React.FC = () => {
             <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span className="hidden sm:inline text-slate-500 dark:text-slate-400">Context:</span>
             <select
-              value={selectedDocumentId || ''}
-              onChange={(e) =>
-                setSelectedDocumentId(e.target.value ? Number(e.target.value) : null)
-              }
+              value={scopeValue}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) {
+                  setSelectedFolder(null);
+                  setSelectedDocumentId(null);
+                } else if (val.startsWith('folder:')) {
+                  setSelectedFolder(val.slice(7));
+                } else if (val.startsWith('doc:')) {
+                  setSelectedDocumentId(Number(val.slice(4)));
+                }
+              }}
               className="bg-transparent text-slate-900 dark:text-white font-medium text-xs focus:outline-none cursor-pointer pr-1"
             >
               <option value="" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                All Knowledge Base PDFs
+                All Knowledge Base Documents
               </option>
-              {documents.filter((doc) => doc.status !== 'deleting').map((doc) => (
-                <option disabled={doc.status !== 'indexed'} key={doc.id} value={doc.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                  📄 {doc.filename} (#{doc.id})
-                </option>
-              ))}
+              {availableFolders.length > 0 && (
+                <optgroup label="Folders" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                  {availableFolders.map((folderName) => (
+                    <option key={`folder:${folderName}`} value={`folder:${folderName}`}>
+                      📁 {folderName}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Documents" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                {documents.filter((doc) => doc.status !== 'deleting').map((doc) => (
+                  <option disabled={doc.status !== 'indexed'} key={doc.id} value={`doc:${doc.id}`}>
+                    📄 {doc.filename} (#{doc.id})
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
 
           {messages.length > 0 && (
-            <button
-              onClick={exportChatToMarkdown}
-              className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 rounded-xl transition-colors flex items-center gap-1 text-xs"
-              title="Export Conversation to Markdown (.md)"
-            >
-              <Download className="w-4 h-4" />
-              <span className="hidden md:inline">Export</span>
-            </button>
+            <div className="flex items-center gap-1">
+              {currentConversationId && (
+                <button
+                  onClick={() => void handleShareToggle()}
+                  disabled={isSharing}
+                  className={`p-2 rounded-xl transition-colors flex items-center gap-1 text-xs ${
+                    currentShareToken
+                      ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5'
+                  }`}
+                  title="Share read-only conversation link"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span className="hidden md:inline">Share</span>
+                </button>
+              )}
+              <button
+                onClick={() => handleExportChat('md')}
+                className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 rounded-xl transition-colors flex items-center gap-1 text-xs"
+                title="Export Conversation to Markdown (.md)"
+              >
+                <Download className="w-4 h-4" />
+                <span className="hidden md:inline">.md</span>
+              </button>
+              <button
+                onClick={() => handleExportChat('pdf')}
+                className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 rounded-xl transition-colors flex items-center gap-1 text-xs"
+                title="Export Conversation to PDF"
+              >
+                <FileText className="w-4 h-4" />
+                <span className="hidden md:inline">.pdf</span>
+              </button>
+            </div>
           )}
 
           <button
@@ -248,6 +394,35 @@ export const Chat: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {shareOpen && currentShareToken && (
+        <div className="px-4 py-2.5 bg-indigo-50/90 dark:bg-indigo-500/10 border-b border-indigo-200 dark:border-indigo-500/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="text-slate-700 dark:text-slate-200 font-medium">Read-only link:</span>
+            <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-[11px] truncate max-w-xs md:max-w-md">
+              {`${window.location.origin}/share/${currentShareToken}`}
+            </code>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyShareUrl}
+              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium"
+            >
+              {shareCopied ? 'Copied!' : 'Copy Link'}
+            </button>
+            <button
+              type="button"
+              disabled={isSharing}
+              onClick={() => void handleRevokeShare()}
+              className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 font-medium"
+            >
+              Revoke
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Messages Scrollable Container */}
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
@@ -317,41 +492,46 @@ export const Chat: React.FC = () => {
                     <MarkdownRenderer content={msg.content} />
 
                     {/* Citation Cards / Badges */}
-                    {msg.sources && msg.sources.length > 0 && (
-                      <div className="mt-4 pt-3 border-t border-slate-200 dark:border-white/10">
-                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1">
-                          <BookOpen className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                          Retrieved Sources ({msg.sources.length})
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {msg.sources.map((src, sIdx) => (
-                            <button
-                              key={sIdx}
-                              onClick={() => {
-                                setCopiedCitation(false);
-                                setActiveCitation(src);
-                              }}
-                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs transition-colors"
-                            >
-                              <FileText className="w-3 h-3" />
-                              <span className="truncate max-w-[150px]">{sourceLabel(src)}</span>
-                              {src.page && (
-                                <span className="text-[10px] bg-indigo-600 dark:bg-indigo-500/30 px-1 rounded text-white">
-                                  p.{src.page}
-                                </span>
-                              )}
-                            </button>
-                          ))}
+                    {msg.sources && msg.sources.length > 0 && (() => {
+                      const uniqueSources = deduplicateSources(msg.sources);
+                      return (
+                        <div className="mt-4 pt-3 border-t border-slate-200 dark:border-white/10">
+                          <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1">
+                            <BookOpen className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                            Retrieved Sources ({uniqueSources.length})
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {uniqueSources.map((src, sIdx) => (
+                              <button
+                                key={sIdx}
+                                type="button"
+                                title={src.filename}
+                                onClick={() => {
+                                  setCopiedCitation(false);
+                                  setActiveCitation(src);
+                                }}
+                                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs transition-colors"
+                              >
+                                <FileText className="w-3 h-3 shrink-0" />
+                                <span className="truncate max-w-[180px]">{src.filename}</span>
+                                {src.page && (
+                                  <span className="text-[10px] bg-indigo-600 dark:bg-indigo-500/30 px-1.5 py-0.2 rounded text-white shrink-0">
+                                    p.{src.page}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
 
                 {/* Response Controls */}
                 {msg.role === 'assistant' && (
                   <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {index === messages.length - 1 && (
+                    {index === messages.length - 1 && !isSending && (
                       <button
                         onClick={handleRegenerateLast}
                         className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -360,6 +540,13 @@ export const Chat: React.FC = () => {
                         <RotateCcw className="w-3.5 h-3.5" />
                       </button>
                     )}
+                    <button
+                      onClick={() => downloadMarkdownFile(`${currentTitle || 'answer'}_${msg.id}`, msg.content)}
+                      className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                      title="Download answer as Markdown (.md)"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       onClick={() => copyToClipboard(msg.content, msg.id)}
                       className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -384,7 +571,7 @@ export const Chat: React.FC = () => {
           ))
         )}
 
-        {isSending && (
+        {isSending && messages.at(-1)?.role !== 'assistant' && (
           <div className="flex gap-4 max-w-4xl mx-auto items-center">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shrink-0 animate-pulse">
               <Bot className="w-4.5 h-4.5" />
@@ -424,6 +611,33 @@ export const Chat: React.FC = () => {
             </button>
           </div>
         )}
+        <div className="max-w-4xl mx-auto flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 mr-1">
+            Quick Modes:
+          </span>
+          {QUICK_MODES.map((mode) => {
+            const Icon = mode.icon;
+            const hasIndexedDocs = documents.some((doc) => doc.status === 'indexed');
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                disabled={isSending || isLoadingMessages || !hasIndexedDocs}
+                onClick={() => void sendMessage(mode.prompt)}
+                title={
+                  hasIndexedDocs
+                    ? mode.prompt
+                    : 'Upload and index a document first to use Quick Modes'
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-white/5 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 text-slate-700 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 border border-slate-200 dark:border-white/10 hover:border-indigo-300 dark:hover:border-indigo-500/30 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+              >
+                <Icon className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                <span>{mode.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <form onSubmit={handleSend} className="max-w-4xl mx-auto relative flex items-end gap-2">
           <div className="relative flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-white/15 rounded-2xl focus-within:border-indigo-500 transition-colors shadow-inner">
             <textarea
@@ -448,53 +662,76 @@ export const Chat: React.FC = () => {
 
       {/* Source Citation Modal / Drawer */}
       {activeCitation && (
-        <div className="fixed inset-0 z-50 bg-black/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-lg rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl relative space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
-              <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
-                <BookOpen className="w-5 h-5" />
-                <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">{sourceLabel(activeCitation)}</h3>
+        <div
+          onClick={() => {
+            setActiveCitation(null);
+            setCopiedCitation(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel w-full max-w-xl rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl relative space-y-4 overflow-hidden"
+          >
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200 dark:border-white/10">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1 text-indigo-600 dark:text-indigo-400">
+                <BookOpen className="w-5 h-5 shrink-0 mt-0.5" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base leading-snug break-words">
+                  {activeCitation.filename}
+                </h3>
               </div>
               <button
+                type="button"
+                aria-label="Close source preview"
                 onClick={() => {
                   setActiveCitation(null);
                   setCopiedCitation(false);
                 }}
-                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Page: {activeCitation.page || 'N/A'}</span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-medium">ChromaDB Chunk Snippet</span>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold border border-indigo-200 dark:border-indigo-500/25">
+                  Page {activeCitation.page || 'N/A'}
+                </span>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                  Source Excerpt
+                </span>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 font-mono text-xs text-slate-700 dark:text-slate-300 max-h-60 overflow-y-auto whitespace-pre-wrap">
-                {activeCitation.content}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-white/10 text-sm leading-relaxed text-slate-700 dark:text-slate-200 max-h-72 overflow-y-auto whitespace-pre-wrap">
+                {cleanCitationText(activeCitation.content)}
               </div>
             </div>
 
-            <div className="pt-2 flex items-center justify-between">
+            <div className="pt-2 flex items-center justify-between gap-3">
               <button
+                type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(activeCitation.content);
+                  navigator.clipboard.writeText(cleanCitationText(activeCitation.content));
                   setCopiedCitation(true);
                   setTimeout(() => setCopiedCitation(false), 2000);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium flex items-center gap-1"
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
-                <Copy className="w-3.5 h-3.5" />
-                <span>{copiedCitation ? 'Copied!' : 'Copy Snippet'}</span>
+                {copiedCitation ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedCitation ? 'Copied!' : 'Copy Excerpt'}</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => {
                   setActiveCitation(null);
                   setCopiedCitation(false);
                 }}
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-medium"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
               >
                 Close Preview
               </button>

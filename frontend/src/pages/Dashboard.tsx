@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useDocumentStore } from '../store/documentStore';
 import { useChatStore } from '../store/chatStore';
+import { authService } from '../services/auth';
+import type { UserUsage } from '../types';
 import {
   FileText,
   MessageSquare,
@@ -23,11 +25,13 @@ export const Dashboard: React.FC = () => {
   const { conversations, conversationCount, fetchConversations, startNewChat, selectConversation } = useChatStore();
 
   const [dragActive, setDragActive] = useState(false);
+  const [usage, setUsage] = useState<UserUsage | null>(null);
 
   useEffect(() => {
     fetchDocuments();
     fetchStats();
     fetchConversations();
+    authService.getUsage().then(setUsage).catch(() => {});
   }, [fetchDocuments, fetchStats, fetchConversations]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -131,7 +135,11 @@ export const Dashboard: React.FC = () => {
           <div>
             <p className="text-slate-500 dark:text-slate-400 text-xs font-medium uppercase tracking-wider">Storage Usage</p>
             <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{formatBytes(stats?.total_file_size_bytes)}</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">PDF File Cache</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              {usage
+                ? `${Math.round(usage.storage_bytes_limit / (1024 * 1024))} MB limit · ${usage.queries_today}/${usage.queries_daily_limit} queries today`
+                : 'Knowledge File Cache'}
+            </p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 flex items-center justify-center text-amber-600 dark:text-amber-400">
             <HardDrive className="w-6 h-6" />
@@ -160,7 +168,7 @@ export const Dashboard: React.FC = () => {
           <div>
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Upload Documents to Knowledge Base</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Drag & drop your PDF documents here, or click to select files for RAG indexing
+              Drag & drop your PDF, DOCX, TXT, or Markdown files here, or click to upload for RAG indexing
             </p>
           </div>
 
@@ -168,17 +176,17 @@ export const Dashboard: React.FC = () => {
             {isUploading ? (
               <span className="flex items-center gap-2">
                 <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Indexing PDF...
+                Indexing Document...
               </span>
             ) : (
               <>
                 <Upload className="w-4 h-4" />
-                <span>Select PDF File</span>
+                <span>Select File</span>
               </>
             )}
             <input
               type="file"
-              accept=".pdf"
+              accept=".pdf,.docx,.txt,.md"
               disabled={isUploading}
               onChange={handleFileUpload}
               className="hidden"

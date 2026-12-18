@@ -17,7 +17,9 @@ interface DocumentState {
   reset: () => void;
   fetchDocuments: (search?: string, offset?: number, all?: boolean) => Promise<void>;
   fetchStats: () => Promise<void>;
-  uploadDocument: (file: File) => Promise<Document | null>;
+  uploadDocument: (file: File, folder?: string | null) => Promise<Document | null>;
+  ingestUrl: (url: string, folder?: string | null) => Promise<Document | null>;
+  updateDocumentFolder: (documentId: number, folder: string | null) => Promise<void>;
   deleteDocument: (documentId: number) => Promise<boolean>;
   reindexDocument: (documentId: number) => Promise<boolean>;
 }
@@ -112,11 +114,11 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       }
     },
 
-    uploadDocument: async (file: File) => {
+    uploadDocument: async (file: File, folder?: string | null) => {
       const owner = session;
       set({ isUploading: true, error: null });
       try {
-        const doc = await documentService.uploadDocument(file);
+        const doc = await documentService.uploadDocument(file, folder);
         if (owner !== session) return null;
         await get().fetchDocuments(activeSearch, 0, allDocuments);
         if (owner !== session) return null;
@@ -139,6 +141,45 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
           isUploading: false,
         });
         return null;
+      }
+    },
+
+    ingestUrl: async (url: string, folder?: string | null) => {
+      const owner = session;
+      set({ isUploading: true, error: null });
+      try {
+        const doc = await documentService.uploadFromUrl(url, folder);
+        if (owner !== session) return null;
+        await get().fetchDocuments(activeSearch, 0, allDocuments);
+        if (owner !== session) return null;
+        await get().fetchStats();
+        if (owner !== session) return null;
+        set({ isUploading: false, error: null });
+        return doc;
+      } catch (err: any) {
+        if (owner !== session) return null;
+        const detail = err.response?.data?.detail;
+        set({
+          error: typeof detail === 'string' ? detail : 'Failed to ingest URL',
+          isUploading: false,
+        });
+        return null;
+      }
+    },
+
+    updateDocumentFolder: async (documentId: number, folder: string | null) => {
+      const owner = session;
+      try {
+        const updated = await documentService.updateFolder(documentId, folder);
+        if (owner !== session) return;
+        set((state) => ({
+          documents: state.documents.map((d) => (d.id === documentId ? updated : d)),
+        }));
+      } catch (err: any) {
+        if (owner !== session) return;
+        set({
+          error: err.response?.data?.detail || 'Failed to update folder',
+        });
       }
     },
 

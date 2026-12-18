@@ -9,8 +9,10 @@ interface ChatState {
   loadOlder: () => Promise<void>;
   currentConversationId: number | null;
   currentTitle: string | null;
+  currentShareToken: string | null;
   messages: Message[];
   selectedDocumentId: number | null;
+  selectedFolder: string | null;
   isLoadingConversations: boolean;
   isLoadingMessages: boolean;
   isSending: boolean;
@@ -19,6 +21,7 @@ interface ChatState {
 
   clearError: () => void;
   setSelectedDocumentId: (docId: number | null) => void;
+  setSelectedFolder: (folder: string | null) => void;
   fetchConversations: () => Promise<void>;
   selectConversation: (conversationId: number) => Promise<void>;
   startNewChat: () => void;
@@ -40,8 +43,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   hasOlder: false,
   currentConversationId: null,
   currentTitle: null,
+  currentShareToken: null,
   messages: [],
   selectedDocumentId: null,
+  selectedFolder: null,
   isLoadingConversations: false,
   isLoadingMessages: false,
   isSending: false,
@@ -50,7 +55,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   clearError: () => set({ failedPrompt: null, error: null }),
 
-  setSelectedDocumentId: (docId: number | null) => set({ selectedDocumentId: docId }),
+  setSelectedDocumentId: (docId: number | null) =>
+    set({ selectedDocumentId: docId, ...(docId !== null ? { selectedFolder: null } : {}) }),
+
+  setSelectedFolder: (folder: string | null) =>
+    set({ selectedFolder: folder, ...(folder !== null ? { selectedDocumentId: null } : {}) }),
 
   fetchConversations: async () => {
     const request = ++list;
@@ -70,12 +79,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectConversation: async (conversationId: number) => {
     const request = ++view;
-    set({ currentConversationId: conversationId, hasOlder: false, messages: [], currentTitle: null, isSending: false, isLoadingMessages: true, failedPrompt: null, error: null });
+    set({
+      currentConversationId: conversationId,
+      hasOlder: false,
+      messages: [],
+      currentTitle: null,
+      currentShareToken: null,
+      isSending: false,
+      isLoadingMessages: true,
+      failedPrompt: null,
+      error: null,
+    });
     try {
       const detail = await chatService.getConversationDetail(conversationId);
       if (request !== view) return;
       set({
         currentTitle: detail.title,
+        currentShareToken: detail.share_token ?? null,
         messages: detail.messages,
         hasOlder: detail.total > detail.messages.length,
         isLoadingMessages: false,
@@ -116,6 +136,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       currentConversationId: null,
       hasOlder: false,
       currentTitle: 'New Conversation',
+      currentShareToken: null,
       messages: [],
       failedPrompt: null,
       error: null,
@@ -124,7 +145,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   sendMessage: async (prompt: string) => {
     const request = view;
-    const { currentConversationId, selectedDocumentId, messages } = get();
+    const { currentConversationId, selectedDocumentId, selectedFolder, messages } = get();
 
     if (get().isSending || get().isLoadingMessages) return;
     const tempUserMsg: Message = {
@@ -141,37 +162,73 @@ export const useChatStore = create<ChatState>((set, get) => ({
       error: null,
     });
 
-    try {
-      const res = await chatService.sendMessage(
-        prompt,
-        currentConversationId || undefined,
-        selectedDocumentId || undefined
-      );
-      if (request !== view) return;
-      const assistantMsg: Message = {
-        id: Date.now() + 1,
-        role: 'assistant',
-        content: res.response,
-        sources: res.sources,
-        created_at: new Date().toISOString(),
-      };
+    const tempAssistantId = Date.now() + 1;
 
-      set((state) => ({
-        currentConversationId: res.conversation_id,
-        currentTitle: res.title || state.currentTitle,
-        messages: [...state.messages, assistantMsg],
-        isSending: false,
-      }));
+    try {
+      const res = await chatService.streamMessage(prompt, {
+        conversationId: currentConversationId || undefined,
+        documentId: selectedDocumentId || undefined,
+        folder: selectedFolder || undefined,
+        onToken: (token: string) => {
+          if (request !== view) return;
+          set((state) => {
+            const existingIndex = state.messages.findIndex((m) => m.id === tempAssistantId);
+            if (existingIndex === -1) {
+              const streamingMsg: Message = {
+                id: tempAssistantId,
+                role: 'assistant',
+                content: token,
+                sources: [],
+                created_at: new Date().toISOString(),
+              };
+              return { messages: [...state.messages, streamingMsg] };
+            }
+            return {
+              messages: state.messages.map((m) =>
+                m.id === tempAssistantId ? { ...m, content: m.content + token } : m
+              ),
+            };
+          });
+        },
+      });
+      if (request !== view) return;
+
+      set((state) => {
+        const hasStreamingMsg = state.messages.some((m) => m.id === tempAssistantId);
+        const finalizedMessages = hasStreamingMsg
+          ? state.messages.map((m) =>
+              m.id === tempAssistantId
+                ? { ...m, content: res.response, sources: res.sources }
+                : m
+            )
+          : [
+              ...state.messages,
+              {
+                id: tempAssistantId,
+                role: 'assistant' as const,
+                content: res.response,
+                sources: res.sources,
+                created_at: new Date().toISOString(),
+              },
+            ];
+
+        return {
+          currentConversationId: res.conversation_id,
+          currentTitle: res.title || state.currentTitle,
+          messages: finalizedMessages,
+          isSending: false,
+        };
+      });
 
       void get().fetchConversations();
       return true;
     } catch (err: any) {
       if (request !== view) return;
-      const detail = err.response?.data?.detail;
+      const detail = err.response?.data?.detail || err.message;
       set({
         messages,
         failedPrompt: prompt,
-        error: typeof detail === 'string' ? detail : 'Failed to generate AI response',
+        error: typeof detail === 'string' && detail ? detail : 'Failed to generate AI response',
         isSending: false,
       });
       return false;
@@ -180,7 +237,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   regenerateLastMessage: async () => {
     const request = view;
-    const { currentConversationId, selectedDocumentId, messages, isSending } = get();
+    const { currentConversationId, selectedDocumentId, selectedFolder, messages, isSending } = get();
     if (!currentConversationId || isSending || get().isLoadingMessages) return;
 
     const lastUserIndex = [...messages].reverse().findIndex((m) => m.role === 'user');
@@ -196,32 +253,69 @@ export const useChatStore = create<ChatState>((set, get) => ({
       error: null,
     });
 
-    try {
-      const res = await chatService.regenerateMessage(
-        currentConversationId,
-        selectedDocumentId || undefined
-      );
-      if (request !== view) return;
-      const assistantMsg: Message = {
-        id: Date.now() + 1,
-        role: 'assistant',
-        content: res.response,
-        sources: res.sources,
-        created_at: new Date().toISOString(),
-      };
+    const tempAssistantId = Date.now() + 1;
 
-      set((state) => ({
-        currentTitle: res.title || state.currentTitle,
-        messages: [...state.messages, assistantMsg],
-        isSending: false,
-      }));
+    try {
+      const res = await chatService.streamRegenerateMessage(currentConversationId, {
+        documentId: selectedDocumentId || undefined,
+        folder: selectedFolder || undefined,
+        onToken: (token: string) => {
+          if (request !== view) return;
+          set((state) => {
+            const existingIndex = state.messages.findIndex((m) => m.id === tempAssistantId);
+            if (existingIndex === -1) {
+              const streamingMsg: Message = {
+                id: tempAssistantId,
+                role: 'assistant',
+                content: token,
+                sources: [],
+                created_at: new Date().toISOString(),
+              };
+              return { messages: [...state.messages, streamingMsg] };
+            }
+            return {
+              messages: state.messages.map((m) =>
+                m.id === tempAssistantId ? { ...m, content: m.content + token } : m
+              ),
+            };
+          });
+        },
+      });
+      if (request !== view) return;
+
+      set((state) => {
+        const hasStreamingMsg = state.messages.some((m) => m.id === tempAssistantId);
+        const finalizedMessages = hasStreamingMsg
+          ? state.messages.map((m) =>
+              m.id === tempAssistantId
+                ? { ...m, content: res.response, sources: res.sources }
+                : m
+            )
+          : [
+              ...state.messages,
+              {
+                id: tempAssistantId,
+                role: 'assistant' as const,
+                content: res.response,
+                sources: res.sources,
+                created_at: new Date().toISOString(),
+              },
+            ];
+
+        return {
+          currentTitle: res.title || state.currentTitle,
+          messages: finalizedMessages,
+          isSending: false,
+        };
+      });
 
       get().fetchConversations();
     } catch (err: any) {
       if (request !== view) return;
+      const detail = err.response?.data?.detail || err.message;
       set({
         messages: previousMessages,
-        error: err.response?.data?.detail || 'Failed to regenerate AI response',
+        error: typeof detail === 'string' && detail ? detail : 'Failed to regenerate AI response',
         isSending: false,
       });
     }
@@ -273,6 +367,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isSending: false,
       currentConversationId: null,
       currentTitle: null,
+      currentShareToken: null,
       failedPrompt: null,
       error: null,
     });

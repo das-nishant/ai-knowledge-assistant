@@ -13,6 +13,7 @@ class ChatRequest(BaseModel):
     message: str
     conversation_id: int | None = None
     document_id: int | None = None
+    folder: str | None = None
 
     @field_validator("message")
     @classmethod
@@ -25,6 +26,7 @@ class ChatRequest(BaseModel):
 
 class RegenerateRequest(BaseModel):
     document_id: int | None = None
+    folder: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -58,11 +60,24 @@ class ConversationResponse(BaseModel):
 class ConversationDetailResponse(BaseModel):
     id: int
     title: str | None = None
+    share_token: str | None = None
     created_at: datetime
     updated_at: datetime
     messages: list[MessageResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ShareLinkResponse(BaseModel):
+    conversation_id: int
+    share_token: str
+    share_path: str
+
+
+class SharedConversationResponse(BaseModel):
+    title: str
+    created_at: datetime
+    messages: list[MessageResponse] = []
 
 
 class ConversationUpdateTitle(BaseModel):
