@@ -20,7 +20,8 @@ export const VerifyEmail: React.FC = () => {
       .verifyEmail(token)
       .then((updatedUser) => {
         if (!active) return;
-        if (useAuthStore.getState().isAuthenticated) {
+        const session = useAuthStore.getState();
+        if (session.isAuthenticated && session.user?.id === updatedUser.id) {
           updateUser(updatedUser);
         }
         setStatus('success');
