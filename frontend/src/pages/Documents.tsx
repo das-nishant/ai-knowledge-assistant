@@ -391,6 +391,7 @@ export const Documents: React.FC = () => {
         <input
           type="text"
           value={searchTerm}
+          aria-label="Search documents"
           onChange={handleSearch}
           placeholder={
             activeFolder

@@ -24,7 +24,7 @@ test('search stays local and late summaries cannot overwrite the active PDF', as
   });
   await page.goto('/documents');
   await expect(page.getByText('Beta.pdf', { exact: true })).toBeVisible();
-  const search = page.getByPlaceholder('Search documents by filename...');
+  const search = page.getByRole('textbox', { name: 'Search documents', exact: true });
   await search.fill('aLpHa');
   await expect(page.getByText('Beta.pdf', { exact: true })).toHaveCount(0);
   const first = page.waitForRequest('**/documents/1/summary');
