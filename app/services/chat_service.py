@@ -283,6 +283,10 @@ def _prepare_rag_context(
 ) -> tuple[list, str, list[dict]]:
     """Validate document scope, retrieve/rerank chunks, and build the context budget."""
     clean_folder = folder.strip() if folder and folder.strip() else None
+    if folder is not None and (not clean_folder or len(clean_folder) > 60):
+        raise HTTPException(400, "Choose a valid folder.")
+    if clean_folder and document_id is not None:
+        raise HTTPException(400, "Select either a folder or a document.")
     if db is not None and document_id is not None:
         status = db.scalar(select(Document.status).where(
             Document.user_id == user_id, Document.id == document_id
@@ -303,6 +307,8 @@ def _prepare_rag_context(
             query = query.where(Document.folder == clean_folder)
         scope = [key or doc_id for doc_id, key in db.execute(query)]
         db.rollback()  # Release the read connection during retrieval.
+        if clean_folder and not scope:
+            raise HTTPException(409, "No indexed documents available in this folder.")
 
     # Query planning itself may call the model.
     if db is not None and user_id is not None:
