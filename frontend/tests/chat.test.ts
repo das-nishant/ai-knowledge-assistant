@@ -70,3 +70,27 @@ it('does not restore a rejected prompt into another chat', async () => {
   expect(state().failedPrompt).toBeNull();
   expect(state().error).toBeNull();
 });
+
+it('loads older pages until the global search match is present', async () => {
+  const page = (id: number) => ({ title: 'Chat', total: 3, messages: [{ id }] }) as any;
+  vi.mocked(chatService.getConversationDetail).mockResolvedValueOnce(page(3)).mockResolvedValueOnce(page(2));
+  await state().selectConversation(8, 2);
+  expect(state().searchMatch).toBe(2);
+  expect(state().messages.map(m => m.id)).toEqual([2, 3]);
+  expect(state().hasOlder).toBe(true);
+  state().startNewChat();
+  expect(state().searchMatch).toBeNull();
+});
+
+it('ignores pending search pages after navigation', async () => {
+  const slow = Promise.withResolvers<any>();
+  const detail = vi.mocked(chatService.getConversationDetail);
+  detail.mockResolvedValueOnce({ total: 2, messages: [{ id: 2 }] } as any).mockReturnValueOnce(slow.promise);
+  const pending = state().selectConversation(8, 1);
+  await Promise.resolve();
+  state().startNewChat();
+  slow.resolve({ messages: [{ id: 1 }] });
+  await pending;
+  expect(state().messages).toEqual([]);
+  expect(state().searchMatch).toBeNull();
+});

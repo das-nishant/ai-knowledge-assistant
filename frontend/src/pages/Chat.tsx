@@ -86,6 +86,7 @@ function deduplicateSources(sources: CitationSource[]): CitationSource[] {
 export const Chat: React.FC = () => {
   const {
     messages,
+    searchMatch,
     loadOlder,
     hasOlder,
     currentTitle,
@@ -137,8 +138,12 @@ export const Chat: React.FC = () => {
   const latestMessageId = messages.at(-1)?.id;
   const latestMessageLength = messages.at(-1)?.content.length ?? 0;
   useEffect(() => {
+    if (searchMatch !== null) {
+      document.getElementById(`message-${searchMatch}`)?.scrollIntoView({ block: 'center' });
+      return;
+    }
     messagesEndRef.current?.scrollIntoView({ behavior: isSending ? 'auto' : 'smooth' });
-  }, [latestMessageId, latestMessageLength, isSending]);
+  }, [latestMessageId, latestMessageLength, isSending, searchMatch, isLoadingMessages]);
 
   useEffect(() => {
     setActiveCitation(null);
@@ -467,6 +472,8 @@ export const Chat: React.FC = () => {
           messages.map((msg, index) => (
             <div
               key={msg.id}
+              id={`message-${msg.id}`}
+              style={searchMatch === msg.id ? { outline: '2px solid #6366f1', outlineOffset: 4 } : undefined}
               className={`flex gap-3 md:gap-4 max-w-4xl mx-auto ${
                 msg.role === 'user' ? 'justify-end' : 'justify-start'
               }`}

@@ -199,7 +199,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         badge: msg.role === 'user' ? 'You' : 'AI',
         icon: 'message',
         onSelect: () => {
-          void selectConversation(msg.conversation_id);
+          void selectConversation(msg.conversation_id, msg.id);
           navigate('/chat');
           onClose();
         },
