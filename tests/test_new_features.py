@@ -83,6 +83,23 @@ class NewFeaturesTests(unittest.TestCase):
         self.assertEqual(usage.status_code, 200)
         self.assertEqual(usage.json()["queries_today"], 1)
 
+    def test_private_reset_response(self):
+        self._auth_headers()
+        def request(email):
+            result = self.client.post("/auth/forgot-password", json={"email": email})
+            self.assertEqual(result.status_code, 200)
+            return result.json()
+
+        with patch.dict("os.environ", SHOW_DEV_EMAIL_LINKS="0"), patch("app.api.auth.smtp_configured", return_value=False):
+            expected = request("missing@example.com")
+            self.assertEqual(request("tester@example.com"), expected)
+        with patch.dict("os.environ", SHOW_DEV_EMAIL_LINKS="1"), patch("app.api.auth.ENVIRONMENT", "production"), \
+             patch("app.api.auth.smtp_configured", return_value=True), patch("app.api.auth.send_email", side_effect=OSError) as send:
+            self.assertEqual(request("tester@example.com"), expected)
+            send.assert_called_once()
+
+    @patch.dict("os.environ", SHOW_DEV_EMAIL_LINKS="1")
+    @patch("app.api.auth.smtp_configured", new=lambda: False)
     def test_forgot_reset_password_and_email_verification(self):
         headers = self._auth_headers("verify@example.com")
 

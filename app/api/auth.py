@@ -1,5 +1,6 @@
 from datetime import timedelta
 import logging
+import os
 from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -34,6 +35,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
+def _show_local_links() -> bool:
+    return ENVIRONMENT in {"development", "test"} and os.getenv("SHOW_DEV_EMAIL_LINKS") == "1"
+
+
 def _build_verify_url(user: User) -> str:
     token = create_access_token(
         data={"sub": str(user.id), "email": user.email, "purpose": "email_verify"},
@@ -54,7 +59,7 @@ def _send_email_safe(to_email: str, subject: str, body: str) -> None:
     try:
         send_email(to_email, subject, body)
     except Exception as exc:
-        logger.warning("Failed to send email '%s' to %s (%s)", subject, to_email, type(exc).__name__)
+        logger.warning("Failed to send email '%s' (%s)", subject, type(exc).__name__)
 
 
 @router.post("/register", response_model=TokenResponse)
@@ -162,6 +167,7 @@ def change_password(
 @router.post("/forgot-password")
 def forgot_password(
     data: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     generic_message = "If an account with that email exists, a password reset link has been sent."
@@ -170,23 +176,13 @@ def forgot_password(
         return {"message": generic_message}
 
     reset_url = _build_reset_url(user)
-    sent = False
-    if smtp_configured():
-        try:
-            sent = send_email(
-                user.email,
-                "Reset your AI Knowledge Assistant password",
-                f"Hi {user.name},\n\nReset your password using the link below (valid for 30 minutes):\n{reset_url}\n\nIf you did not request this, you can ignore this email.",
-            )
-        except Exception as exc:
-            logger.warning("Password reset email failed (%s)", type(exc).__name__)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Email service unavailable. Please try again later.",
-            ) from exc
-
     payload: dict = {"message": generic_message}
-    if not sent and ENVIRONMENT != "production":
+    if smtp_configured():
+        background_tasks.add_task(
+            _send_email_safe, user.email, "Reset your AI Knowledge Assistant password",
+            f"Hi {user.name},\n\nReset your password using this link within 30 minutes: {reset_url}\n",
+        )
+    elif _show_local_links():
         payload["dev_reset_url"] = reset_url
     return payload
 
@@ -252,7 +248,9 @@ def resend_verification(
             ) from exc
 
     payload: dict = {"message": "Verification link sent to your email."}
-    if not sent and ENVIRONMENT != "production":
+    if not sent and not _show_local_links():
+        raise HTTPException(503, "Email service unavailable.")
+    if not sent:
         payload["message"] = "Local dev mode: click the verification link below."
         payload["dev_verify_url"] = verify_url
     return payload
