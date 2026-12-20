@@ -36,6 +36,22 @@ class PostgresSmoke(unittest.TestCase):
                 self.assertEqual(profile.json()["email"], "test@example.com")
 
             # Use independent connections after stopping the periodic worker.
+            from concurrent.futures import ThreadPoolExecutor
+            from fastapi import HTTPException
+            from app.core.database import SessionLocal
+            from app.services import usage_service
+
+            def attempt(_):
+                with SessionLocal() as db:
+                    try:
+                        usage_service.reserve_generation(db, profile.json()["id"])
+                        return 200
+                    except HTTPException as exc:
+                        return exc.status_code
+
+            with patch.object(usage_service, "USER_DAILY_QUERY_LIMIT", 1), ThreadPoolExecutor(2) as pool:
+                self.assertEqual(sorted(pool.map(attempt, range(2))), [200, 429])
+
             from app.api import document
             from app.models.document import Document
             with TemporaryDirectory() as folder, patch.object(

@@ -316,7 +316,7 @@ export const Settings: React.FC = () => {
 
             <div>
               <div className="flex justify-between text-slate-600 dark:text-slate-300 mb-1">
-                <span>Daily AI Queries (UTC)</span>
+                <span>Daily chat attempts including retries (UTC)</span>
                 <span className="font-semibold">{usage.queries_today} / {usage.queries_daily_limit}</span>
               </div>
               <div className="h-2 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">

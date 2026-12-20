@@ -34,6 +34,19 @@ class NewFeaturesTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
+    def test_lost_quota_race_blocks_query_planning(self):
+        from fastapi import HTTPException
+
+        headers = self._auth_headers()
+        with (
+            patch("app.services.chat_service.reserve_generation", side_effect=HTTPException(429)),
+            patch("app.services.chat_service.plan_search_queries") as plan,
+        ):
+            for path in ("/chat", "/chat/stream"):
+                response = self.client.post(path, headers=headers, json={"message": "Compare A and B"})
+                self.assertEqual(response.status_code, 429, response.text)
+            plan.assert_not_called()
+
     def test_streaming_chat_and_regenerate_share_and_search(self):
         headers = self._auth_headers()
         fake_chain = MagicMock()
@@ -42,7 +55,7 @@ class NewFeaturesTests(unittest.TestCase):
             iter(["Updated ", "reply!"]),
         ]
 
-        with patch("app.services.chat_service._prepare_rag_context", return_value=([], "ctx", [])), \
+        with patch("app.services.chat_service.plan_search_queries", return_value=["neurons"]), \
              patch("app.services.chat_service.get_chain", return_value=fake_chain), \
              patch("app.services.chat_service.generate_title", return_value="Neural Networks"):
             r1 = self.client.post("/chat/stream", json={"message": "Explain neurons"}, headers=headers)
@@ -81,7 +94,12 @@ class NewFeaturesTests(unittest.TestCase):
         # Usage tracking
         usage = self.client.get("/auth/usage", headers=headers)
         self.assertEqual(usage.status_code, 200)
-        self.assertEqual(usage.json()["queries_today"], 1)
+        self.assertEqual(usage.json()["queries_today"], 2)
+        self.assertEqual(self.client.delete("/conversations", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/auth/usage", headers=headers).json()["queries_today"], 2)
+        with patch("app.services.usage_service.USER_DAILY_QUERY_LIMIT", 2):
+            for path in ("/chat", "/chat/stream"):
+                self.assertEqual(self.client.post(path, headers=headers, json={"message": "Hello"}).status_code, 429)
 
     def test_private_reset_response(self):
         self._auth_headers()

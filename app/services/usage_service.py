@@ -1,7 +1,7 @@
 """Per-user document, storage, and daily query quota tracking and enforcement."""
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
-from sqlalchemy import func
+from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import (
@@ -9,7 +9,7 @@ from app.core.config import (
     USER_DOCUMENT_LIMIT,
     USER_STORAGE_LIMIT_BYTES,
 )
-from app.models import Conversation, Document, Message
+from app.models import Document, User
 
 
 def get_user_usage(db: Session, user_id: int) -> dict:
@@ -22,25 +22,16 @@ def get_user_usage(db: Session, user_id: int) -> dict:
         .one()
     )
 
-    utc_midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    queries_today = (
-        db.query(func.count(Message.id))
-        .join(Conversation, Message.conversation_id == Conversation.id)
-        .filter(
-            Conversation.user_id == user_id,
-            Message.role == "user",
-            Message.created_at >= utc_midnight,
-        )
-        .scalar()
-        or 0
-    )
+    queries_today = db.scalar(select(User.query_count).where(
+        User.id == user_id, User.query_day == datetime.now(timezone.utc).date()
+    ))
 
     return {
         "documents_used": int(doc_count or 0),
         "documents_limit": USER_DOCUMENT_LIMIT,
         "storage_bytes_used": int(storage_used or 0),
         "storage_bytes_limit": USER_STORAGE_LIMIT_BYTES,
-        "queries_today": int(queries_today),
+        "queries_today": int(queries_today or 0),
         "queries_daily_limit": USER_DAILY_QUERY_LIMIT,
     }
 
@@ -67,3 +58,16 @@ def enforce_query_quota(db: Session, user_id: int) -> None:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Daily query limit reached ({usage['queries_daily_limit']} messages/day). Please try again tomorrow.",
         )
+
+def reserve_generation(db: Session, user_id: int) -> None:
+    """Charge once before inference, including regenerations and interrupted streams."""
+    today = datetime.now(timezone.utc).date()
+    used = case((User.query_day == today, User.query_count), else_=0)
+    with db.begin():
+        result = db.execute(
+            update(User).where(User.id == user_id, used < USER_DAILY_QUERY_LIMIT)
+            .values(query_day=today, query_count=used + 1)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            raise HTTPException(429, "Daily query limit reached. Please try again tomorrow.")

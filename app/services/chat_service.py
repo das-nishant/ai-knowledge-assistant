@@ -9,6 +9,7 @@ from langchain_groq import ChatGroq
 from langchain_core.output_parsers import StrOutputParser
 
 from app.core.events import failure
+from app.services.usage_service import reserve_generation
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
 from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
@@ -303,6 +304,9 @@ def _prepare_rag_context(
         scope = [key or doc_id for doc_id, key in db.execute(query)]
         db.rollback()  # Release the read connection during retrieval.
 
+    # Query planning itself may call the model.
+    if db is not None and user_id is not None:
+        reserve_generation(db, user_id)
     search_queries = plan_search_queries(message, history)
     primary_query = search_queries[0]
 
