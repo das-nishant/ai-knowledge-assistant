@@ -154,10 +154,28 @@ def _safe_doc_title(title: str, fallback: str) -> str:
 _MAX_REDIRECTS = 5
 
 
+def _read_response(client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
+    # Ask for identity encoding so the transport cannot expand data before
+    # the application gets a chance to enforce the byte budget.
+    with client.stream(method, url, headers={"Accept-Encoding": "identity"}, **kwargs) as response:
+        if not response.is_success:
+            return response  # Callers only need status and headers for redirects/errors.
+        encoding = response.headers.get("content-encoding", "identity").lower()
+        if encoding != "identity":
+            raise ValueError("Website requires an unsupported compressed response.")
+        data = bytearray()
+        for block in response.iter_bytes():
+            if len(data) + len(block) > _MAX_FETCH_BYTES:
+                raise ValueError("Webpage is too large to ingest (exceeds 5 MB).")
+            data.extend(block)
+        return httpx.Response(response.status_code, headers=response.headers,
+                              content=bytes(data), request=response.request)
+
+
 def _get_with_safe_redirects(client: httpx.Client, url: str) -> httpx.Response:
     current_url = url
     for _ in range(_MAX_REDIRECTS + 1):
-        resp = client.get(current_url)
+        resp = _read_response(client, "GET", current_url)
         if resp.is_redirect:
             location = resp.headers.get("location")
             if not location:
@@ -200,8 +218,6 @@ def _fetch_text_content(url: str, *, prefer_browser: bool = False) -> str:
                 content_type = resp.headers.get("content-type", "").lower()
                 if content_type and not any(t in content_type for t in ("text/", "html", "xml", "json")):
                     raise ValueError(f"Unsupported URL content type: {content_type}")
-                if len(resp.content) > _MAX_FETCH_BYTES:
-                    raise ValueError("Webpage is too large to ingest (exceeds 5 MB).")
                 return resp.text
         except httpx.HTTPStatusError as exc:
             last_status_exc = exc
@@ -279,7 +295,7 @@ def _fetch_youtube_player_innertube(html: str, video_id: str) -> dict:
             timeout=_TIMEOUT_SECONDS,
             headers={"User-Agent": _BROWSER_USER_AGENT, "Content-Type": "application/json"},
         ) as client:
-            resp = client.post(api_url, json=payload)
+            resp = _read_response(client, "POST", api_url, json=payload)
             resp.raise_for_status()
             data = resp.json()
         return data if isinstance(data, dict) else {}
