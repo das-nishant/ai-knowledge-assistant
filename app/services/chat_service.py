@@ -304,6 +304,9 @@ def _prepare_rag_context(
         scope = [key or doc_id for doc_id, key in db.execute(query)]
         db.rollback()  # Release the read connection during retrieval.
 
+    # Query planning itself may call the model.
+    if db is not None and user_id is not None:
+        reserve_generation(db, user_id)
     search_queries = plan_search_queries(message, history)
     primary_query = search_queries[0]
 
@@ -401,8 +404,6 @@ def _run_rag_pipeline(
         folder=folder,
     )
 
-    if db is not None and user_id is not None:
-        reserve_generation(db, user_id)
     try:
         chain = get_chain()
         response = chain.invoke(
@@ -629,7 +630,6 @@ def stream_response(
                 "sources": final_sources,
             }
 
-    reserve_generation(db, user_id)
     return _stream_rag_events(
         message=message,
         history=history,
@@ -687,7 +687,6 @@ def stream_regenerate_last_response(
                 "sources": final_sources,
             }
 
-    reserve_generation(db, user_id)
     return _stream_rag_events(
         message=prompt,
         history=history,
