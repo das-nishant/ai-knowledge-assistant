@@ -28,3 +28,20 @@ class UploadTests(unittest.TestCase):
                 self.assertEqual(upload().status_code, 503)
             self.assertEqual(list(Path(folder).rglob("*.pdf")), original)
             index.assert_called_once()
+
+    def test_over_quota_skips_network_and_remove_rejected_file(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, _ = case._register_and_auth_headers()
+        with patch("app.services.usage_service.USER_DOCUMENT_LIMIT", 0), patch.object(document, "fetch_url_document") as fetch:
+            result = case.client.post("/documents/from-url", json={"url": "https://example.org"}, headers=headers)
+            self.assertEqual(result.status_code, 403)
+            fetch.assert_not_called()
+        with TemporaryDirectory() as folder, patch.object(document, "UPLOAD_DIR", folder), \
+             patch.object(document, "upload_collection_id", return_value="test"), \
+             patch("app.services.usage_service.USER_STORAGE_LIMIT_BYTES", 2):
+            result = case.client.post("/documents/upload", headers=headers,
+                                      files={"file": ("notes.txt", b"abc", "text/plain")})
+            self.assertEqual(result.status_code, 413)
+            self.assertEqual(list(Path(folder).rglob("*.txt")), [])

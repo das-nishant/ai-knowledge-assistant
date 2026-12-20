@@ -70,6 +70,24 @@ class PostgresSmoke(unittest.TestCase):
                     document.resume_indexing()
                     index.assert_called_once()
                     self.assertEqual(owner.query(Document).one().status, "indexed")
+            from concurrent.futures import ThreadPoolExecutor
+            from fastapi import HTTPException
+            from app.services import usage_service as limits
+            uid = profile.json()["id"]
+
+            def upload(index):
+                with document.SessionLocal() as db:
+                    try:
+                        document._lock_upload_capacity(db, uid, 1)
+                        db.add(Document(user_id=uid, filename=str(index), filepath=str(index), file_size=1))
+                        db.commit()
+                        return 200
+                    except HTTPException as exc:
+                        return exc.status_code
+
+            # One indexed document remains and there is only one slot left.
+            with patch.object(limits, "USER_DOCUMENT_LIMIT", 2), ThreadPoolExecutor(2) as workers:
+                self.assertEqual(sorted(workers.map(upload, range(2))), [200, 403])
         finally:
             with admin.begin() as connection:
                 connection.execute(DropSchema(schema, cascade=True))
