@@ -167,6 +167,9 @@ def _clean_page_text(text: str) -> str:
 def _truncate_cleanly(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
+    if limit <= 3:
+        return text[:max(0, limit)]
+    limit -= 3
     cut = text.rfind("\n", 0, limit + 1)
     if cut < limit // 2:
         cut = text.rfind(" ", 0, limit + 1)
@@ -220,7 +223,13 @@ def _sample_pages(
     max_pages: int,
     max_chars: int,
 ) -> tuple[str, int]:
-    if total_pages <= max_pages:
+    if max_chars <= 0 or max_pages <= 0:
+        return "", total_pages
+    # Leave space for every label, a separator and at least one character.
+    max_pages = min(max_pages, max(1, max_chars // (len(f"[Page {total_pages} of {total_pages}]\n") + 3)))
+    if max_pages == 1:
+        indices = [0]
+    elif total_pages <= max_pages:
         indices = list(range(total_pages))
     else:
         indices = []
@@ -263,26 +272,18 @@ def _sample_pages(
         return "", total_pages
 
     sampled.sort(key=lambda item: item[0])
-    total_sampled_chars = sum(len(text) + 32 for _, text in sampled)
-    per_page_limit = (
-        max_chars
-        if total_sampled_chars <= max_chars
-        else max(600, max_chars // len(sampled))
-    )
+    labels = [f"[Page {idx + 1} of {total_pages}]\n" for idx, _ in sampled]
+    remaining = max_chars - sum(map(len, labels)) - 2 * (len(labels) - 1)
+    if remaining < len(labels):
+        return "", total_pages
 
-    sections: list[str] = []
-    total_len = 0
-    for idx, cleaned in sampled:
-        excerpt = _truncate_cleanly(cleaned, per_page_limit)
-        block = f"[Page {idx + 1} of {total_pages}]\n{excerpt}"
-        if total_len + len(block) > max_chars:
-            remaining = max_chars - total_len
-            if remaining > 200:
-                sections.append(_truncate_cleanly(block, remaining))
-            break
-        sections.append(block)
-        total_len += len(block)
-
+    # Allocate short sections first so their unused space goes to longer pages.
+    sections = [""] * len(labels)
+    for rank, pos in enumerate(sorted(range(len(sampled)), key=lambda i: len(sampled[i][1]))):
+        limit = remaining // (len(labels) - rank)
+        excerpt = _truncate_cleanly(sampled[pos][1], limit)
+        remaining -= len(excerpt)
+        sections[pos] = labels[pos] + excerpt
     return "\n\n".join(sections), total_pages
 
 
