@@ -180,13 +180,24 @@ export const chatService = {
   },
 
   async getFullConversation(conversationId: number) {
-    const detail = await this.getConversationDetail(conversationId);
-    while (detail.messages.length < detail.total) {
-      const older = await this.getConversationDetail(conversationId, detail.messages.length);
-      if (!older.messages.length) break;
-      detail.messages.unshift(...older.messages);
+    const { messages, total } = await this.getConversationDetail(conversationId);
+    const seen = new Set(messages.map(message => message.id));
+    const changed = () => new Error('Conversation changed during export. Please retry.');
+    if (!Number.isSafeInteger(total) || total < messages.length || seen.size !== messages.length) {
+      throw changed();
     }
-    return detail.messages;
+    while (messages.length < total) {
+      const older = await this.getConversationDetail(conversationId, messages.length);
+      if (older.total !== total || !older.messages.length || messages.length + older.messages.length > total) {
+        throw changed();
+      }
+      for (const message of older.messages) {
+        if (seen.has(message.id)) throw changed();
+        seen.add(message.id);
+      }
+      messages.unshift(...older.messages);
+    }
+    return messages;
   },
 
   async renameConversation(conversationId: number, title: string): Promise<Conversation> {
