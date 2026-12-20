@@ -6,6 +6,7 @@ from langchain_core.documents import Document
 from pypdf import PdfReader
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+_DOCX_XML_LIMIT = 16 * 1024 * 1024  # Uncompressed main XML, independent of upload size
 _TEXT_SECTION_CHARS = 3000
 _WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -79,7 +80,13 @@ def _extract_docx_text(file_path: str) -> str:
     with zipfile.ZipFile(file_path, "r") as archive:
         if "word/document.xml" not in archive.namelist():
             raise ValueError("Invalid Word document: missing document body.")
-        xml_bytes = archive.read("word/document.xml")
+        body_info = archive.getinfo("word/document.xml")
+        if body_info.file_size > _DOCX_XML_LIMIT:
+            raise ValueError("Word document body is too large (16 MiB maximum).")
+        with archive.open(body_info) as stream:
+            xml_bytes = stream.read(_DOCX_XML_LIMIT + 1)
+        if len(xml_bytes) > _DOCX_XML_LIMIT:
+            raise ValueError("Word document body is too large (16 MiB maximum).")
 
     root = ET.fromstring(xml_bytes)
     body = root.find(f"{_WORD_NS}body")
