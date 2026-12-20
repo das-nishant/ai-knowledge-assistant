@@ -30,7 +30,7 @@ async function postSseStream(
     body: JSON.stringify(body),
   });
 
-  if (response.status === 401) {
+  if (response.status === 401 && token === localStorage.getItem('token')) {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     if (!isPublicRoute()) {

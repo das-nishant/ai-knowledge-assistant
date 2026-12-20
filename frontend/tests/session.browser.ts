@@ -56,3 +56,25 @@ test('an expired session clears the cached profile and redirects to login', asyn
     localStorage.getItem('token'), localStorage.getItem('user'),
   ])).toEqual([null, null]);
 });
+
+test('logout in a second tab removes the first tab’s authenticated view', async ({ page, context }) => {
+  const { email } = await register(page);
+  await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
+  const second = await context.newPage();
+  await second.goto('/dashboard');
+  await second.getByRole('button', { name: 'Logout' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText(email, { exact: true })).toHaveCount(0);
+});
+
+test('expired credentials clear the session on a public page', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('token', 'expired');
+    localStorage.setItem('user', JSON.stringify({ id: 1 }));
+  });
+  await page.route('**/auth/me', route => route.fulfill({ status: 401, json: {} }));
+  await page.goto('/verify-email');
+  await expect(page.getByRole('link', { name: 'Continue to Sign In' })).toBeVisible();
+  await expect(page).toHaveURL(/verify-email$/);
+  expect(await page.evaluate(() => localStorage.getItem('user'))).toBeNull();
+});
