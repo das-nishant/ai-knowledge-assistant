@@ -66,3 +66,15 @@ test('logout in a second tab removes the first tab’s authenticated view', asyn
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByText(email, { exact: true })).toHaveCount(0);
 });
+
+test('expired credentials clear the session on a public page', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('token', 'expired');
+    localStorage.setItem('user', JSON.stringify({ id: 1 }));
+  });
+  await page.route('**/auth/me', route => route.fulfill({ status: 401, json: {} }));
+  await page.goto('/verify-email');
+  await expect(page.getByRole('link', { name: 'Continue to Sign In' })).toBeVisible();
+  await expect(page).toHaveURL(/verify-email$/);
+  expect(await page.evaluate(() => localStorage.getItem('user'))).toBeNull();
+});

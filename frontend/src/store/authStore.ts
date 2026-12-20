@@ -73,7 +73,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   checkAuth: async () => {
     const token = localStorage.getItem('token');
     if (!token) {
-      set({ isAuthenticated: false, user: null, token: null });
+      set({ isAuthenticated: false, user: null, token: null, isLoading: false });
       return;
     }
     const signal = sessionSignal();
@@ -89,7 +89,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       localStorage.setItem('user', JSON.stringify(user));
       set({ user, isAuthenticated: true, isLoading: false });
     } catch {
-      if (signal.aborted || localStorage.getItem('token') !== token) return;
+      // The 401 interceptor may already have removed this token.
+      const active = localStorage.getItem('token');
+      if (signal.aborted || get().token !== token || (active !== null && active !== token)) return;
       clearSessionCaches();
       set({ token: null, user: null, isAuthenticated: false, isLoading: false });
     }
