@@ -40,7 +40,9 @@ api.interceptors.response.use(
         : [];
       data.detail = messages.join(' ') || 'Please check the submitted information.';
     }
-    if (!error.config?.signal?.aborted && error.response && error.response.status === 401) {
+    const activeToken = localStorage.getItem('token');
+    if (activeToken && error.config?.headers?.Authorization === `Bearer ${activeToken}` &&
+        error.config?.url !== '/auth/login' && !error.config?.signal?.aborted && error.response?.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (!isPublicRoute()) {

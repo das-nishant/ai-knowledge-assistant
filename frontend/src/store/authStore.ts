@@ -27,20 +27,24 @@ const parseStoredUser = (): User | null => {
   }
 };
 
-const clearSessionCaches = () => {
+const clearView = () => {
   endSession();
-  localStorage.removeItem('token');
-  localStorage.removeItem('user');
   useChatStore.getState().clearAllConversations();
   useChatStore.getState().setSelectedDocumentId(null);
   useChatStore.getState().setSelectedFolder(null);
   useDocumentStore.getState().reset();
 };
 
+const clearSessionCaches = () => {
+  clearView();
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+};
+
 const savedToken = localStorage.getItem('token');
 let userRevision = 0;
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: parseStoredUser(),
   token: savedToken || null,
   isAuthenticated: !!savedToken,
@@ -48,9 +52,10 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   login: (token: string, user: User) => {
     userRevision++;
+    if (get().user?.id !== user.id) clearView();
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
-    set({ token, user, isAuthenticated: true });
+    set({ token, user, isAuthenticated: true, isLoading: false });
   },
 
   updateUser: (user: User) => {
@@ -76,7 +81,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true });
     try {
       const user = await authService.getMe();
-      if (signal.aborted) return;
+      if (signal.aborted || localStorage.getItem('token') !== token) return;
       if (requestRev !== userRevision) {
         set({ isLoading: false });
         return;
@@ -84,7 +89,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       localStorage.setItem('user', JSON.stringify(user));
       set({ user, isAuthenticated: true, isLoading: false });
     } catch {
-      if (signal.aborted) return;
+      if (signal.aborted || localStorage.getItem('token') !== token) return;
       clearSessionCaches();
       set({ token: null, user: null, isAuthenticated: false, isLoading: false });
     }

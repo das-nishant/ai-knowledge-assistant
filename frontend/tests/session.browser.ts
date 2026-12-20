@@ -56,3 +56,13 @@ test('an expired session clears the cached profile and redirects to login', asyn
     localStorage.getItem('token'), localStorage.getItem('user'),
   ])).toEqual([null, null]);
 });
+
+test('logout in a second tab removes the first tab’s authenticated view', async ({ page, context }) => {
+  const { email } = await register(page);
+  await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
+  const second = await context.newPage();
+  await second.goto('/dashboard');
+  await second.getByRole('button', { name: 'Logout' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText(email, { exact: true })).toHaveCount(0);
+});
