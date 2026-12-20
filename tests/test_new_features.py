@@ -81,7 +81,12 @@ class NewFeaturesTests(unittest.TestCase):
         # Usage tracking
         usage = self.client.get("/auth/usage", headers=headers)
         self.assertEqual(usage.status_code, 200)
-        self.assertEqual(usage.json()["queries_today"], 1)
+        self.assertEqual(usage.json()["queries_today"], 2)
+        self.assertEqual(self.client.delete("/conversations", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/auth/usage", headers=headers).json()["queries_today"], 2)
+        with patch("app.services.usage_service.USER_DAILY_QUERY_LIMIT", 2):
+            for path in ("/chat", "/chat/stream"):
+                self.assertEqual(self.client.post(path, headers=headers, json={"message": "Hello"}).status_code, 429)
 
     def test_forgot_reset_password_and_email_verification(self):
         headers = self._auth_headers("verify@example.com")

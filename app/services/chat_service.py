@@ -9,6 +9,7 @@ from langchain_groq import ChatGroq
 from langchain_core.output_parsers import StrOutputParser
 
 from app.core.events import failure
+from app.services.usage_service import reserve_generation
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
 from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
@@ -400,6 +401,8 @@ def _run_rag_pipeline(
         folder=folder,
     )
 
+    if db is not None and user_id is not None:
+        reserve_generation(db, user_id)
     try:
         chain = get_chain()
         response = chain.invoke(
@@ -626,6 +629,7 @@ def stream_response(
                 "sources": final_sources,
             }
 
+    reserve_generation(db, user_id)
     return _stream_rag_events(
         message=message,
         history=history,
@@ -683,6 +687,7 @@ def stream_regenerate_last_response(
                 "sources": final_sources,
             }
 
+    reserve_generation(db, user_id)
     return _stream_rag_events(
         message=prompt,
         history=history,
