@@ -59,7 +59,9 @@ export interface ConversationDetail {
 export interface SharedConversation {
   title: string;
   created_at: string;
-  messages: Message[];
+  messages: (Omit<Message, 'sources'> & {
+    sources?: { filename: string; page?: number | null }[] | null;
+  })[];
 }
 
 export interface UserUsage {

@@ -56,6 +56,14 @@ class NewFeaturesTests(unittest.TestCase):
             ev2 = [json.loads(line[6:]) for line in r2.text.split("\n\n") if line.startswith("data: ")]
             self.assertEqual("".join(e["content"] for e in ev2 if e["type"] == "token"), "Updated reply!")
 
+        from app.models import Message
+        with test_api.TestingSessionLocal() as db:
+            answer = db.query(Message).filter_by(conversation_id=conv_id, role="assistant").one()
+            answer.sources = [{"document_id": 7, "filename": "notes.txt", "page": 1, "content": "Private passage"}]
+            db.commit()
+        private = self.client.get(f"/conversations/{conv_id}", headers=headers)
+        self.assertIn("Private passage", private.text)
+
         # Share & revoke
         share = self.client.post(f"/conversations/{conv_id}/share", headers=headers)
         self.assertEqual(share.status_code, 200)
@@ -64,6 +72,9 @@ class NewFeaturesTests(unittest.TestCase):
         public_res = self.client.get(f"/shared/{token}")
         self.assertEqual(public_res.status_code, 200)
         self.assertEqual(len(public_res.json()["messages"]), 2)
+        self.assertEqual(public_res.headers["cache-control"], "no-store")
+        self.assertEqual(public_res.json()["messages"][-1]["sources"], [{"filename": "notes.txt", "page": 1}])
+        self.assertNotIn("Private passage", public_res.text)
 
         self.assertEqual(self.client.delete(f"/conversations/{conv_id}/share", headers=headers).status_code, 200)
         self.assertEqual(self.client.get(f"/shared/{token}").status_code, 404)

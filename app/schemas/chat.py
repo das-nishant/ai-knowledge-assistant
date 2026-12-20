@@ -74,10 +74,23 @@ class ShareLinkResponse(BaseModel):
     share_path: str
 
 
+class SharedCitation(BaseModel):
+    filename: str
+    page: int | None = None
+
+
+class SharedMessage(BaseModel):
+    id: int
+    role: str
+    content: str
+    sources: list[SharedCitation] | None = None
+    created_at: datetime
+
+
 class SharedConversationResponse(BaseModel):
     title: str
     created_at: datetime
-    messages: list[MessageResponse] = []
+    messages: list[SharedMessage] = []
 
 
 class ConversationUpdateTitle(BaseModel):
