@@ -24,7 +24,8 @@ interface ChatState {
   setSelectedDocumentId: (docId: number | null) => void;
   setSelectedFolder: (folder: string | null) => void;
   fetchConversations: () => Promise<void>;
-  selectConversation: (conversationId: number) => Promise<void>;
+  searchMatch: number | null;
+  selectConversation: (conversationId: number, messageId?: number) => Promise<void>;
   startNewChat: () => void;
   sendMessage: (prompt: string) => Promise<boolean | undefined>;
   regenerateLastMessage: () => Promise<void>;
@@ -39,6 +40,7 @@ let list = 0;
 let session = 0;
 
 export const useChatStore = create<ChatState>((set, get) => ({
+  searchMatch: null,
   conversations: [],
   conversationCount: 0,
   hasOlder: false,
@@ -78,9 +80,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  selectConversation: async (conversationId: number) => {
+  selectConversation: async (conversationId: number, messageId?: number) => {
     const request = ++view;
     set({
+      searchMatch: null,
       currentConversationId: conversationId,
       hasOlder: false,
       messages: [],
@@ -94,11 +97,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       const detail = await chatService.getConversationDetail(conversationId);
       if (request !== view) return;
+      const messages = [...detail.messages];
+      const seen = new Set(messages.map(message => message.id));
+      while (messageId !== undefined && !seen.has(messageId) && messages.length < detail.total) {
+        const page = await chatService.getConversationDetail(conversationId, messages.length);
+        if (request !== view) return;
+        const earlier = page.messages.filter(message => !seen.has(message.id));
+        if (!earlier.length) break;
+        earlier.forEach(message => seen.add(message.id));
+        messages.unshift(...earlier);
+      }
+      const missing = messageId !== undefined && !seen.has(messageId);
       set({
+        searchMatch: missing ? null : messageId ?? null,
+        error: missing ? 'This message is no longer available.' : null,
         currentTitle: detail.title,
         currentShareToken: detail.share_token ?? null,
-        messages: detail.messages,
-        hasOlder: detail.total > detail.messages.length,
+        messages,
+        hasOlder: detail.total > messages.length,
         isLoadingMessages: false,
       });
     } catch (err: any) {
@@ -134,6 +150,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({
       isLoadingMessages: false,
       isSending: false,
+      searchMatch: null,
       currentConversationId: null,
       hasOlder: false,
       currentTitle: 'New Conversation',
@@ -158,6 +175,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     set({
       messages: [...messages, tempUserMsg],
+      searchMatch: null,
       isSending: true,
       failedPrompt: null,
       error: null,
@@ -249,6 +267,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // Keep up through the last user prompt while awaiting regenerated answer
     set({
       messages: messages.slice(0, cutoffIndex + 1),
+      searchMatch: null,
       isSending: true,
       failedPrompt: null,
       error: null,
@@ -388,6 +407,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: [],
       isLoadingMessages: false,
       isSending: false,
+      searchMatch: null,
       currentConversationId: null,
       currentTitle: null,
       currentShareToken: null,
