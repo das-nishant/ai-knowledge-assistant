@@ -541,7 +541,12 @@ def _stream_rag_events(
     on_complete,
 ) -> Iterator[str]:
     """Shared SSE token streamer with rate-limit fallback and atomic completion callback."""
-    chain = get_chain()
+    try:
+        chain = get_chain()
+    except Exception as exc:
+        failure("stream_initialization_failed", exc, document_id)
+        yield _sse_event({"type": "error", "detail": "Answer generation unavailable. Please retry."})
+        return
     chunks: list[str] = []
     emitted_any = False
 
