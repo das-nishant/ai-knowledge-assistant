@@ -119,8 +119,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch (err: any) {
       if (request !== view) return;
       set({
-        searchMatch: null,
-      currentConversationId: null,
+        currentConversationId: null,
         error: err.response?.data?.detail || 'Failed to load conversation messages',
         isLoadingMessages: false,
       });

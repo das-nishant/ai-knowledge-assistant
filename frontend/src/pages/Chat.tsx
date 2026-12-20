@@ -143,7 +143,7 @@ export const Chat: React.FC = () => {
       return;
     }
     messagesEndRef.current?.scrollIntoView({ behavior: isSending ? 'auto' : 'smooth' });
-  }, [latestMessageId, latestMessageLength, isSending, searchMatch, isLoadingMessages]);
+  }, [latestMessageId, latestMessageLength, isSending, searchMatch]);
 
   useEffect(() => {
     setActiveCitation(null);
