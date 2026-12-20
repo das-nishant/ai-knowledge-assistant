@@ -169,6 +169,17 @@ def get_stats(
     return document_service.get_stats(db, current_user.id)
 
 
+def _lock_upload_capacity(db: Session, user_id: int, size: int):
+    # Hold the write lock through the insert and commit. All external work
+    # and awaits must finish before this check.
+    account = db.query(User).filter(User.id == user_id)
+    if db.get_bind().dialect.name == "sqlite":
+        account.update({User.name: User.name}, synchronize_session=False)
+    else:
+        account.with_for_update().one()
+    enforce_document_quota(db, user_id, size)
+
+
 @router.post("/upload", response_model=DocumentResponse)
 @router.post("/upload/", response_model=DocumentResponse)
 async def upload_document(
@@ -193,6 +204,8 @@ async def upload_document(
         )
 
     user_id = current_user.id
+    enforce_document_quota(db, user_id)
+    db.rollback()
     user_upload_dir = Path(UPLOAD_DIR) / str(user_id)
     # Keep the display name in SQL. Long client filenames can exceed disk limits.
     file_path = user_upload_dir / f"{uuid4().hex}{ext}"
@@ -213,10 +226,10 @@ async def upload_document(
                 buffer.write(chunk)
         if not file_size:
             raise HTTPException(400, "Uploaded file is empty (0 bytes).")
-        enforce_document_quota(db, user_id, file_size)
 
         clean_folder = _clean_folder_name(folder)
         collection_id = await run_in_threadpool(upload_collection_id)
+        _lock_upload_capacity(db, user_id, file_size)
         document = create_document(
             vector_collection_id=collection_id,
             db=db,
@@ -265,6 +278,9 @@ async def ingest_url_document(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    user_id = current_user.id
+    enforce_document_quota(db, user_id)
+    db.rollback()
     try:
         clean_filename, text_content = await run_in_threadpool(fetch_url_document, request.url)
     except ValueError as exc:
@@ -283,8 +299,6 @@ async def ingest_url_document(
             detail=f"Extracted content exceeds maximum allowed size of {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB.",
         )
 
-    user_id = current_user.id
-    enforce_document_quota(db, user_id, len(encoded))
     user_upload_dir = Path(UPLOAD_DIR) / str(user_id)
     file_path = user_upload_dir / f"{uuid4().hex}.txt"
     created = False
@@ -297,6 +311,7 @@ async def ingest_url_document(
 
         clean_folder = _clean_folder_name(request.folder)
         collection_id = await run_in_threadpool(upload_collection_id)
+        _lock_upload_capacity(db, user_id, len(encoded))
         document = create_document(
             vector_collection_id=collection_id,
             db=db,

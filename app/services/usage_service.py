@@ -18,7 +18,7 @@ def get_user_usage(db: Session, user_id: int) -> dict:
             func.count(Document.id),
             func.coalesce(func.sum(Document.file_size), 0),
         )
-        .filter(Document.user_id == user_id, Document.status != "deleting")
+        .filter(Document.user_id == user_id)  # Pending deletions still occupy disk.
         .one()
     )
 
