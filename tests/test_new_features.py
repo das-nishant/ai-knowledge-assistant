@@ -170,7 +170,8 @@ class NewFeaturesTests(unittest.TestCase):
         fake_redirect.is_redirect = True
         fake_redirect.headers = {"location": "http://127.0.0.1:8000/internal"}
         fake_client = MagicMock()
-        fake_client.get.return_value = fake_redirect
+        fake_redirect.is_success = False
+        fake_client.stream.return_value.__enter__.return_value = fake_redirect
         with self.assertRaises(ValueError):
             _get_with_safe_redirects(fake_client, "https://example.com/start")
 
