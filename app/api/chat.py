@@ -1,5 +1,5 @@
 import secrets
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.schemas.chat import (
     RegenerateRequest,
     ShareLinkResponse,
     SharedConversationResponse,
+    SharedMessage,
 )
 from app.services.chat_service import (
     generate_response,
@@ -344,19 +345,21 @@ def revoke_share_link(
 @router.get("/shared/{share_token}", response_model=SharedConversationResponse)
 def get_shared_conversation(
     share_token: str,
+    response: Response,
     db: Session = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "no-store"
     conv = db.query(Conversation).filter(Conversation.share_token == share_token).first()
     if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared conversation not found or link revoked")
 
     msgs = messages_query(db, conv.id).all()[::-1]
     formatted_msgs = [
-        MessageResponse(
+        SharedMessage(
             id=m.id,
             role=m.role,
             content=m.content,
-            sources=_format_sources(m.sources) if isinstance(m.sources, list) else None,
+            sources=m.sources if isinstance(m.sources, list) else None,
             created_at=m.created_at,
         )
         for m in msgs
