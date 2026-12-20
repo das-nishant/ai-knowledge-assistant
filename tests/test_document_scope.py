@@ -35,3 +35,25 @@ class DocumentScope(unittest.TestCase):
             self.assertEqual(result.status_code, 200)
             self.assertEqual([s["content"] for s in result.json()["sources"]], ["item1"])
             self.assertEqual(chain.return_value.invoke.call_args.args[0]["context"].count("item"), 1)
+
+    def test_folder_must_have_indexed_documents_before_ai_work(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, user = case._register_and_auth_headers()
+        _, other = case._register_and_auth_headers(email="other@example.com")
+        with fixtures.TestingSessionLocal() as db:
+            for owner, status in [(user, "processing"), (other, "indexed")]:
+                db.add(Document(user_id=owner["id"], folder="Notes", status=status,
+                                filename="notes.md", filepath="notes.md"))
+            db.commit()
+        with patch.object(fixtures.chat_service, "plan_search_queries") as plan:
+            for route in ("/chat", "/chat/stream"):
+                for args, code in [
+                    ({"folder": "Notes"}, 409),
+                    ({"folder": "  "}, 400),
+                    ({"folder": "Notes", "document_id": 1}, 400),
+                ]:
+                    result = case.client.post(route, headers=headers, json={"message": "Summarize", **args})
+                    self.assertEqual(result.status_code, code)
+            plan.assert_not_called()
