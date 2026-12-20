@@ -89,6 +89,19 @@ test('loading older messages prepends the previous page and export fetches every
   assert.deepEqual(calls, [0, 2, 0, 2]);
 });
 
+test('export refuses missing, overlapping and changing pages', async (t) => {
+  for (const older of [
+    { total: 3, messages: [] },
+    { total: 3, messages: [{ id: 2 }] },
+    { total: 4, messages: [{ id: 1 }] },
+  ]) {
+    const detail = t.mock.method(chatService, 'getConversationDetail', async (_, offset) =>
+      offset ? older : { total: 3, messages: [{ id: 2 }, { id: 3 }] });
+    await assert.rejects(chatService.getFullConversation(5), /changed during export/);
+    detail.mock.restore();
+  }
+});
+
 test('a rejected chat turn removes only the optimistic question', async () => {
   state().startNewChat();
   chatService.streamMessage = async () => { throw new Error('offline'); };
