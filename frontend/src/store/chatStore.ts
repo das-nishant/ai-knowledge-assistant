@@ -19,6 +19,7 @@ interface ChatState {
   error: string | null;
   failedPrompt: string | null;
 
+  changeSharing: (enabled: boolean) => Promise<boolean>;
   clearError: () => void;
   setSelectedDocumentId: (docId: number | null) => void;
   setSelectedFolder: (folder: string | null) => void;
@@ -318,6 +319,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
         error: typeof detail === 'string' && detail ? detail : 'Failed to regenerate AI response',
         isSending: false,
       });
+    }
+  },
+
+  changeSharing: async (enabled: boolean) => {
+    const request = view;
+    const { currentConversationId: id, isLoadingMessages } = get();
+    if (!id || isLoadingMessages) return false;
+    try {
+      let token: string | null = null;
+      if (enabled) {
+        token = (await chatService.createShareLink(id)).share_token;
+      } else {
+        await chatService.revokeShareLink(id);
+      }
+      if (request !== view || get().currentConversationId !== id) return false;
+      set({ currentShareToken: token });
+      return true;
+    } catch {
+      if (request === view) {
+        set({ error: enabled ? 'Could not create share link.' : 'Could not revoke share link.' });
+      }
+      return false;
     }
   },
 

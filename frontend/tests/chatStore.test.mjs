@@ -97,3 +97,18 @@ test('a rejected chat turn removes only the optimistic question', async () => {
   assert.equal(state().isSending, false);
   assert.ok(state().error);
 });
+
+test('late link creation and revocation cannot change a different chat', async () => {
+  for (const enabled of [true, false]) {
+    const pending = Promise.withResolvers();
+    chatService.createShareLink = async () => pending.promise;
+    chatService.revokeShareLink = async () => pending.promise;
+    chatService.getConversationDetail = async id => ({ ...conversation(id), share_token: 'link-' + id });
+    await state().selectConversation(10);
+    const request = state().changeSharing(enabled);
+    await state().selectConversation(11);
+    pending.resolve({ share_token: 'late-link' });
+    assert.equal(await request, false);
+    assert.equal(state().currentShareToken, 'link-11');
+  }
+});

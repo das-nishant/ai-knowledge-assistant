@@ -91,6 +91,7 @@ export const Chat: React.FC = () => {
     currentTitle,
     currentConversationId,
     currentShareToken,
+    changeSharing,
     selectedDocumentId,
     selectedFolder,
     isSending,
@@ -185,11 +186,7 @@ export const Chat: React.FC = () => {
     }
     setIsSharing(true);
     try {
-      const res = await chatService.createShareLink(currentConversationId);
-      useChatStore.setState({ currentShareToken: res.share_token });
-      setShareOpen(true);
-    } catch {
-      useChatStore.setState({ error: 'Could not create share link.' });
+      if (await changeSharing(true)) setShareOpen(true);
     } finally {
       setIsSharing(false);
     }
@@ -207,11 +204,7 @@ export const Chat: React.FC = () => {
     if (!currentConversationId || isSharing) return;
     setIsSharing(true);
     try {
-      await chatService.revokeShareLink(currentConversationId);
-      useChatStore.setState({ currentShareToken: null });
-      setShareOpen(false);
-    } catch {
-      useChatStore.setState({ error: 'Could not revoke share link.' });
+      if (await changeSharing(false)) setShareOpen(false);
     } finally {
       setIsSharing(false);
     }
