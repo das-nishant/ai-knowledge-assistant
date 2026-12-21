@@ -108,7 +108,7 @@ export const Chat: React.FC = () => {
     renameConversation,
   } = useChatStore();
 
-  const { documents, hasLoaded: hasLoadedDocuments, fetchDocuments } = useDocumentStore();
+  const { documents, hasLoaded: hasLoadedDocuments, isLoading: loadingDocuments, fetchDocuments } = useDocumentStore();
 
   const [inputPrompt, setInputPrompt] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -126,15 +126,14 @@ export const Chat: React.FC = () => {
     fetchDocuments(undefined, 0, true);
   }, [fetchDocuments]);
 
-  useEffect(() => {
-    if (!hasLoadedDocuments) return;
-    if (selectedDocumentId !== null && !documents.some((doc) => doc.id === selectedDocumentId)) {
-      setSelectedDocumentId(null);
-    }
-    if (selectedFolder !== null && !documents.some((doc) => doc.folder === selectedFolder)) {
-      setSelectedFolder(null);
-    }
-  }, [documents, hasLoadedDocuments, selectedDocumentId, selectedFolder, setSelectedDocumentId, setSelectedFolder]);
+  // Keep the chosen scope even when the library refreshes or a file is deleted.
+  const scoped = selectedDocumentId !== null || selectedFolder !== null;
+  const scopeBlocked = scoped && (!hasLoadedDocuments || !documents.some((doc) =>
+    doc.status === 'indexed' && (selectedDocumentId !== null
+      ? doc.id === selectedDocumentId
+      : doc.folder === selectedFolder)
+  ));
+  const cannotSend = isSending || isLoadingMessages || scopeBlocked;
 
   const latestMessageId = messages.at(-1)?.id;
   const latestMessageLength = messages.at(-1)?.content.length ?? 0;
@@ -155,7 +154,7 @@ export const Chat: React.FC = () => {
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!inputPrompt.trim() || isSending || isLoadingMessages) return;
+    if (!inputPrompt.trim() || cannotSend) return;
 
     const prompt = inputPrompt;
     setInputPrompt('');
@@ -239,7 +238,7 @@ export const Chat: React.FC = () => {
   };
 
   const handleRegenerateLast = () => {
-    if (messages.length >= 2 && !isSending) {
+    if (messages.length >= 2 && !cannotSend) {
       regenerateLastMessage();
     }
   };
@@ -311,7 +310,8 @@ export const Chat: React.FC = () => {
             <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span className="hidden sm:inline text-slate-500 dark:text-slate-400">Context:</span>
             <select
-              value={scopeValue}
+              aria-label="Chat context"
+              value={scopeBlocked ? 'unavailable' : scopeValue}
               onChange={(e) => {
                 const val = e.target.value;
                 if (!val) {
@@ -325,6 +325,11 @@ export const Chat: React.FC = () => {
               }}
               className="bg-transparent text-slate-900 dark:text-white font-medium text-xs focus:outline-none cursor-pointer pr-1"
             >
+              {scopeBlocked && (
+                <option value="unavailable" disabled>
+                  {loadingDocuments ? 'Checking selection…' : 'Selection unavailable'}
+                </option>
+              )}
               <option value="" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                 All Knowledge Base Documents
               </option>
@@ -534,6 +539,7 @@ export const Chat: React.FC = () => {
                     {index === messages.length - 1 && !isSending && (
                       <button
                         onClick={handleRegenerateLast}
+                        disabled={cannotSend}
                         className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
                         title="Regenerate answer"
                       >
@@ -588,6 +594,16 @@ export const Chat: React.FC = () => {
 
       {/* Input Form Footer */}
       <div className="p-4 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-slate-900/90 shrink-0 space-y-2">
+        {scopeBlocked && !loadingDocuments && (
+          <div role="alert" className="max-w-4xl mx-auto text-sm text-amber-800 dark:text-amber-300">
+            {hasLoadedDocuments
+              ? 'The selected document or folder is unavailable. Choose another chat context to continue.'
+              : 'Could not check the selected context.'}
+            <button type="button" className="ml-2 underline" onClick={() => void fetchDocuments(undefined, 0, true)}>
+              Refresh documents
+            </button>
+          </div>
+        )}
         {error && (
           <div className="max-w-4xl mx-auto p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -622,7 +638,7 @@ export const Chat: React.FC = () => {
               <button
                 key={mode.id}
                 type="button"
-                disabled={isSending || isLoadingMessages || !hasIndexedDocs}
+                disabled={cannotSend || !hasIndexedDocs}
                 onClick={() => void sendMessage(mode.prompt)}
                 title={
                   hasIndexedDocs
@@ -652,7 +668,7 @@ export const Chat: React.FC = () => {
 
           <button
             type="submit"
-            disabled={!inputPrompt.trim() || isSending || isLoadingMessages}
+            disabled={!inputPrompt.trim() || cannotSend}
             className="w-12 h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-indigo-500 text-white flex items-center justify-center glow-btn disabled:opacity-40 transition-all shrink-0 shadow-lg shadow-indigo-600/30"
           >
             <Send className="w-5 h-5" />

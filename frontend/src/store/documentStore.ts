@@ -2,7 +2,6 @@ import { PAGE_SIZE } from '../services/pagination';
 import { create } from 'zustand';
 import type { Document, DocumentStats } from '../types';
 import { documentService } from '../services/documents';
-import { useChatStore } from './chatStore';
 
 interface DocumentState {
   documents: Document[];
@@ -193,9 +192,6 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
           isLoading: false,
           documents: state.documents.filter((d) => d.id !== documentId),
         }));
-        if (useChatStore.getState().selectedDocumentId === documentId) {
-          useChatStore.getState().setSelectedDocumentId(null);
-        }
         await get().fetchDocuments(activeSearch, get().offset, allDocuments);
         if (owner !== session) return false;
         await get().fetchStats();
