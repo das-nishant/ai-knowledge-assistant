@@ -122,6 +122,7 @@ can sample without a topic match. The threshold is a starting point for MiniLM.
 Evaluate it against representative questions before tuning it for your library.
 
 Run `python -m scripts.check_rag` for the optional live synthetic evaluation.
+The answer check accepts bare codes or simple statements such as “The orchard project code is LIME-734 [Page 1].” It rejects additional prose, including valid paraphrases outside the fixture grammar. This is a conservative regression check for the seeded facts.
 It consumes Groq quota. The expanded evaluator in PR #56 reports separate
 scores for expected codes, supporting evidence and inline page references.
 These synthetic regression checks cover only the supplied examples.
