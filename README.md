@@ -264,6 +264,8 @@ history before retrying. Check the HTTP status before reading the stream.
 
 ### Sharing and data handling
 
+Migration 0009 saves the document or folder used for the last successful chat turn, including regeneration. Reopening a conversation restores that selection. Earlier conversations have no saved filter until their next successful turn.
+
 On versions before migration 0008, shared links show future messages too.
 After deploying PR #52, older links expire. New links freeze the public title
 and messages at creation. Revoke and share again to publish an update. Upgrade

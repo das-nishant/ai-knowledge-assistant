@@ -133,6 +133,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         searchMatch: missing ? null : messageId ?? null,
         error: missing ? 'This message is no longer available.' : null,
         currentTitle: detail.title,
+        ...(composers.has(conversationId) ? {} : {
+          selectedDocumentId: detail.scope_document_id ?? null,
+          selectedFolder: detail.scope_folder ?? null,
+        }),
         currentShareToken: detail.share_token ?? null,
         messages,
         hasOlder: detail.total > messages.length,

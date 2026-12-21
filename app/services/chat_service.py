@@ -556,7 +556,7 @@ def generate_response(
             conversation = _lock_unchanged(db, user_id, conversation_id, latest_id)
         save_message(db, conversation.id, "user", message)
         save_message(db, conversation.id, "assistant", response, sources)
-        touch_conversation(db, conversation)
+        touch_conversation(db, conversation, document_id=document_id, folder=folder)
         return {"response": response, "conversation_id": conversation.id,
                 "title": conversation.title, "sources": sources}
 
@@ -593,7 +593,7 @@ def regenerate_last_response(
         save_message(db, conversation_id, "assistant", response, sources)
         if previous_ids:
             db.query(Message).filter(Message.id.in_(previous_ids)).delete(synchronize_session=False)
-        touch_conversation(db, conversation)
+        touch_conversation(db, conversation, document_id=document_id, folder=folder)
         return {"response": response, "conversation_id": conversation_id,
                 "title": conversation.title, "sources": sources}
 
@@ -695,7 +695,7 @@ def stream_response(
                 conversation = _lock_unchanged(db, user_id, conversation_id, latest_id)
             save_message(db, conversation.id, "user", message)
             save_message(db, conversation.id, "assistant", full_response, final_sources)
-            touch_conversation(db, conversation)
+            touch_conversation(db, conversation, document_id=document_id, folder=folder)
             return {
                 "conversation_id": conversation.id,
                 "title": conversation.title,
@@ -752,7 +752,7 @@ def stream_regenerate_last_response(
             save_message(db, conversation_id, "assistant", full_response, final_sources)
             if previous_ids:
                 db.query(Message).filter(Message.id.in_(previous_ids)).delete(synchronize_session=False)
-            touch_conversation(db, conversation)
+            touch_conversation(db, conversation, document_id=document_id, folder=folder)
             return {
                 "conversation_id": conversation_id,
                 "title": conversation.title,

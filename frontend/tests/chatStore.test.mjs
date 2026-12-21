@@ -125,3 +125,19 @@ test('late link creation and revocation cannot change a different chat', async (
     assert.equal(state().currentShareToken, 'link-11');
   }
 });
+
+test('reopened chats regenerate with the last saved filter after a session reset', async () => {
+  for (const scope of [{ scope_document_id: 7 }, { scope_folder: 'Notes' }]) {
+    state().clearAllConversations();
+    chatService.getConversationDetail = async () => ({ ...conversation(12), ...scope });
+    let sent;
+    chatService.streamRegenerateMessage = async (_, options) => {
+      sent = options;
+      return { response: 'Answer', sources: [] };
+    };
+    await state().selectConversation(12);
+    await state().regenerateLastMessage();
+    assert.equal(sent.documentId, scope.scope_document_id);
+    assert.equal(sent.folder, scope.scope_folder);
+  }
+});

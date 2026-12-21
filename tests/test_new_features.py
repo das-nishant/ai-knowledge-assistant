@@ -21,6 +21,35 @@ from app.rag.web_loader import (
 
 
 class NewFeaturesTests(unittest.TestCase):
+    def test_conversation_restores_last_successful_scope(self):
+        headers = self._auth_headers()
+        hits = test_api.seed_indexed_document(self.client.get("/auth/me", headers=headers).json()["id"])
+        doc_id = hits[0].metadata["document_id"]
+        with test_api.TestingSessionLocal() as db:
+            db.get(test_api.document_api.Document, doc_id).folder = "Notes"
+            db.commit()
+        with patch("app.services.chat_service.retrieve_documents", return_value=hits), \
+             patch("app.services.chat_service.plan_search_queries", return_value=["neurons"]), \
+             patch("app.services.chat_service.get_chain") as chain, \
+             patch("app.services.chat_service.generate_title", return_value="Neurons"):
+            chain.return_value.invoke.return_value = "Answer"
+            chain.return_value.stream.return_value = iter(["Updated"])
+            result = self.client.post("/chat", headers=headers,
+                                      json={"message": "Explain neurons", "document_id": doc_id})
+            path = "/conversations/" + str(result.json()["conversation_id"])
+
+            def check(document, folder):
+                detail = self.client.get(path, headers=headers).json()
+                self.assertEqual((detail["scope_document_id"], detail["scope_folder"]), (document, folder))
+
+            check(doc_id, None)
+            self.client.post(path + "/regenerate", headers=headers, json={"folder": "Missing"})
+            check(doc_id, None)
+            self.client.post(path + "/regenerate/stream", headers=headers, json={"folder": "Notes"})
+            check(None, "Notes")
+            self.client.post(path + "/regenerate", headers=headers, json={})
+            check(None, None)
+
     def setUp(self):
         Base.metadata.drop_all(bind=test_api.TEST_ENGINE)
         Base.metadata.create_all(bind=test_api.TEST_ENGINE)

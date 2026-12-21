@@ -244,6 +244,8 @@ def get_conversation_detail(
         )
 
     return ConversationDetailResponse(
+        scope_document_id=conv.scope_document_id,
+        scope_folder=conv.scope_folder,
         id=conv.id,
         title=conv.title or "New Conversation",
         share_token=conv.share_token if conv.share_snapshot else None,
