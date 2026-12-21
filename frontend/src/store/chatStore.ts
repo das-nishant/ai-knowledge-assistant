@@ -92,11 +92,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const convs = await chatService.getConversations();
       if (request !== list) return;
       set({ conversations: convs.items, conversationCount: convs.total, isLoadingConversations: false });
-    } catch (err: any) {
+    } catch {
       if (request !== list) return;
       set({
         conversationsFailed: true,
-        error: err.response?.data?.detail || 'Failed to load conversations',
         isLoadingConversations: false,
       });
     }
