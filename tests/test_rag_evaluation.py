@@ -16,9 +16,10 @@ class EvaluationTests(TestCase):
             seed()
             chain.return_value.invoke.side_effect = [
                 "LIME-734 [Page 1]", "PEAR-905 [Page 1]", "BAY-128 [example.pdf, Page 2]",
-                "LIME-734 and PEAR-905 [Page 1]", REFUSAL,
+                "LIME-734 and PEAR-905 [Page 1]",
             ]
             report = evaluate(service._run_rag_pipeline)
+            self.assertEqual(chain.return_value.invoke.call_count, 4)
         self.assertEqual(set(report["scores"].values()), {1}, report)
 
     def test_catches_wrong_pages_claims_and_out_of_scope_evidence(self):

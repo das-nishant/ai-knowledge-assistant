@@ -12,7 +12,7 @@ from app.core.events import failure
 from app.services.usage_service import reserve_generation
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
-from app.rag.retriever import retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
+from app.rag.retriever import relevant_passages, retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
 from app.rag.vectorstore import get_vectorstore
 from app.models.document import Document
 from app.models import Conversation, Message
@@ -99,6 +99,7 @@ def extract_target_page(query: str) -> int | None:
 def _is_overview_query(query: str) -> bool:
     lowered = query.lower()
     overview_markers = (
+        "5-question multiple-choice quiz", "extract all action items", "explain the core concepts",
         "summarize", "summary", "overview", "what is this document about",
         "what is the pdf about", "main topics", "key takeaways", "table of contents",
         "explain concepts", "concepts mentioned", "key concepts", "all concepts",
@@ -214,7 +215,7 @@ def _fetch_page_docs(
             collected.extend(
                 vectorstore.similarity_search(query=query, k=k_per_page, filter=filter_dict)
             )
-        return collected
+        return collected if _is_overview_query(query) else relevant_passages(query, collected, vectorstore)
     except Exception as e:
         failure("page_search_failed", e, document_id if isinstance(document_id, int) else None)
         return []
@@ -331,6 +332,7 @@ def _prepare_rag_context(
             document_id=scope,
             top_k=top_k,
             search_type="mmr",
+            overview=is_overview,
         )
         for q in search_queries if scope != []
     ]

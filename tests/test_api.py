@@ -488,7 +488,7 @@ class RagHelperTests(unittest.TestCase):
         mmr_retriever = MagicMock()
         mmr_retriever.invoke.side_effect = RuntimeError("MMR failed on small collection")
         sim_retriever = MagicMock()
-        sim_retriever.invoke.return_value = [LCDocument(page_content="ok", metadata={"page": 1})]
+        sim_retriever.invoke.return_value = [LCDocument(page_content="query result", metadata={"page": 1})]
 
         with patch.object(retriever, "_keyword_exact_search", return_value=[]), \
              patch("app.rag.retriever.get_retriever", side_effect=[mmr_retriever, sim_retriever]) as mock_get:

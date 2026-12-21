@@ -1,4 +1,5 @@
 """Hybrid retriever utilities (semantic MMR + exact keyword lookup + RRF reranking)."""
+import math
 import re
 from fastapi import HTTPException
 from langchain_core.documents import Document as LCDocument
@@ -182,12 +183,56 @@ def rerank_with_rrf(
     return [doc_by_key[k] for k in sorted_keys[:top_k]]
 
 
+# Cosine similarity is independent of Chroma's configured distance metric.
+MIN_COSINE = 0.35
+
+
+def relevant_passages(query: str, docs: list, store) -> list:
+    """Accept strong term matches or semantic matches, preserving retrieval order."""
+    if not docs:
+        return []
+    topic = re.sub(r"\b(?:pages?|p\.?)\s*(?:number\s*)?\d+(?:\s*(?:-|to|through)\s*\d+)?", "", query, flags=re.I)
+    terms = {t.casefold() for t in extract_priority_keywords(topic, 12)
+             if t.casefold() not in {"is", "of", "in", "on", "do", "to", "it", "an", "at", "as", "be", "by", "or", "me"}}
+    if not terms and topic != query:
+        return docs  # A page request with no topic asks for the page itself.
+
+    # A requested page already narrows the search. One topic hit there
+    # suffices, even when the answer is an identifier without a "code" label.
+    required = 1 if topic != query or len(terms) <= 1 else 2
+
+    def exact(doc):
+        body = re.sub(r"^Page \d+ of .*?: ", "", doc.page_content, count=1)
+        tokens = {w.strip(".-") for w in re.findall(r"[\w.-]+", body.casefold())}
+        matches = terms & tokens
+        return len(matches) >= required or any(
+            re.search(r"[a-z]", word) and re.search(r"\d", word) for word in matches
+        )
+
+    accepted = {i for i, doc in enumerate(docs) if exact(doc)}
+    ids = list(dict.fromkeys(doc.id for i, doc in enumerate(docs) if i not in accepted and doc.id))
+    if ids and store is not None:
+        try:
+            vectors = store.get(ids=ids, include=["embeddings"])
+            question = store.embeddings.embed_query(topic)
+            norm = math.hypot(*question)
+            for key, vector in zip(vectors["ids"], vectors["embeddings"]):
+                scale = norm * math.hypot(*vector)
+                if scale and sum(a * b for a, b in zip(question, vector, strict=True)) >= MIN_COSINE * scale:
+                    accepted.update(i for i, doc in enumerate(docs) if doc.id == key)
+        except Exception as exc:
+            if not accepted:
+                raise HTTPException(503, "Document retrieval unavailable. Please retry.") from exc
+    return [doc for i, doc in enumerate(docs) if i in accepted]
+
+
 def retrieve_documents(
     query: str,
     user_id: int | None = None,
     document_id: int | list[int | str] | None = None,
     top_k: int = 6,
     search_type: str = "mmr",
+    overview: bool = False,
 ) -> list:
     """Execute hybrid retrieval (semantic MMR + exact keyword lookup) fused with RRF."""
     semantic_docs: list[LCDocument] = []
@@ -207,7 +252,7 @@ def retrieve_documents(
         # A keyword hit can still answer the question during a semantic outage.
         matches = _keyword_exact_search(query=query, user_id=user_id, document_id=document_id)
         if matches:
-            return matches[:top_k]
+            return (matches if overview else relevant_passages(query, matches, None))[:top_k]
         raise HTTPException(503, "Document retrieval unavailable. Please retry.") from last_error
 
     keyword_docs = _keyword_exact_search(
@@ -215,6 +260,10 @@ def retrieve_documents(
         user_id=user_id,
         document_id=document_id,
     )
+
+    if not overview:
+        semantic_docs = relevant_passages(query, semantic_docs, retriever.vectorstore)
+        keyword_docs = relevant_passages(query, keyword_docs, None)
 
     if not keyword_docs:
         return semantic_docs[:top_k]
