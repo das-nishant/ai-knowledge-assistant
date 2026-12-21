@@ -270,7 +270,11 @@ def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
                 "content": snippet,
             })
         budget = available - len(excerpt)
-    return "\n\n".join(parts) or "No relevant context found in uploaded documents.", sources
+    if not sources:
+        raise HTTPException(
+            422, "No supporting passages found. Try rephrasing your question or choosing another document."
+        )
+    return "\n\n".join(parts), sources
 
 
 def _prepare_rag_context(
@@ -424,8 +428,8 @@ def _run_rag_pipeline(
     except Exception as e:
         if _is_rate_limit_error(e):
             failure("context_retry", e, document_id)
+            context, sources = _build_context(docs, 2000)
             try:
-                context, sources = _build_context(docs, 2000)
                 response = chain.invoke(
                     {
                         "history": [],
@@ -567,6 +571,10 @@ def _stream_rag_events(
             failure("context_retry", e, document_id)
             try:
                 reduced_context, sources = _build_context(docs, 2000)
+            except HTTPException as exc:
+                yield _sse_event({"type": "error", "detail": exc.detail})
+                return
+            try:
                 for token in chain.stream({
                     "history": [],
                     "context": reduced_context,

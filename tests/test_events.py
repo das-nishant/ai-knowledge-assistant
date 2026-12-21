@@ -12,10 +12,10 @@ class EventTests(unittest.TestCase):
         case.setUpClass()
         case.setUp()
         headers, user = case._register_and_auth_headers()
-        test_api.seed_indexed_document(user["id"])
+        hits = test_api.seed_indexed_document(user["id"])
         service = test_api.chat_service
         with self.assertLogs(logger, "INFO") as captured, \
-             patch.object(service, "retrieve_documents", return_value=[]), \
+             patch.object(service, "retrieve_documents", return_value=hits), \
              patch.object(service, "get_chain", side_effect=RuntimeError("private-provider-detail")):
             result = case.client.post("/chat?q=private-query", headers=headers,
                                       json={"message": "private-prompt"})

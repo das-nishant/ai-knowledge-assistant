@@ -9,10 +9,10 @@ class ChatWrites(unittest.TestCase):
         case.setUpClass()
         case.setUp()
         headers, user = case._register_and_auth_headers()
-        fixtures.seed_indexed_document(user["id"])
+        hits = fixtures.seed_indexed_document(user["id"])
         client = case.client
         service = fixtures.chat_service
-        with patch.object(service, "retrieve_documents", return_value=[]), \
+        with patch.object(service, "retrieve_documents", return_value=hits), \
              patch.object(service, "generate_title", return_value="Example"), \
              patch.object(service, "get_chain") as chain:
             chain.return_value.invoke.side_effect = [
@@ -28,7 +28,7 @@ class ChatWrites(unittest.TestCase):
             self.assertEqual(client.post(url + "/regenerate", json={}, headers=headers).status_code, 503)
             self.assertEqual(client.get(url, headers=headers).json()["messages"], before)
 
-            with patch.object(service, "_run_rag_pipeline", return_value=("new", [])), \
+            with patch.object(service, "_run_rag_pipeline", return_value=("new", before[-1]["sources"])), \
                  patch.object(service, "save_message", side_effect=RuntimeError("write failed")):
                 with self.assertRaises(RuntimeError):
                     client.post(url + "/regenerate", json={}, headers=headers)
