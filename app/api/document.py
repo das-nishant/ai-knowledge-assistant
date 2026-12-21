@@ -28,6 +28,7 @@ from app.rag.loader import (
     load_document,
     load_pdf,
     extract_summary_sample,
+    compact_summary_sample,
 )
 from app.rag.web_loader import fetch_url_document
 from app.rag.vectorstore import (
@@ -481,7 +482,7 @@ Provide a structured, well-organized Markdown summary:
 
     # One compact retry shares the same reservation. Report the final failure.
     compact_limit = min(5500, max(2500, len(sample_text) // 2))
-    for attempt, excerpts in enumerate((sample_text, sample_text[:compact_limit])):
+    for attempt, excerpts in enumerate((sample_text, compact_summary_sample(sample_text, compact_limit))):
         try:
             res = llm.invoke(_build_prompt(excerpts))
             summary_text = (getattr(res, "content", "") or "").strip()

@@ -280,18 +280,32 @@ def _sample_pages(
 
     sampled.sort(key=lambda item: item[0])
     labels = [f"[Page {idx + 1} of {total_pages}]\n" for idx, _ in sampled]
+    return _fit_sections(labels, [text for _, text in sampled], max_chars), total_pages
+
+
+def compact_summary_sample(sample: str, max_chars: int) -> str:
+    """Shorten the original excerpts without reading or resampling the file."""
+    if len(sample) <= max_chars:
+        return sample
+    parts = re.split(r"(?:^|\n\n)(\[Page \d+ of \d+\]\n)", sample)
+    if parts[0] or len(parts) == 1:
+        return _truncate_cleanly(sample, max_chars)
+    return _fit_sections(parts[1::2], parts[2::2], max_chars)
+
+
+def _fit_sections(labels: list[str], texts: list[str], max_chars: int) -> str:
     remaining = max_chars - sum(map(len, labels)) - 2 * (len(labels) - 1)
     if remaining < len(labels):
-        return "", total_pages
+        return ""
 
     # Allocate short sections first so their unused space goes to longer pages.
     sections = [""] * len(labels)
-    for rank, pos in enumerate(sorted(range(len(sampled)), key=lambda i: len(sampled[i][1]))):
+    for rank, pos in enumerate(sorted(range(len(texts)), key=lambda i: len(texts[i]))):
         limit = remaining // (len(labels) - rank)
-        excerpt = _truncate_cleanly(sampled[pos][1], limit)
+        excerpt = _truncate_cleanly(texts[pos], limit)
         remaining -= len(excerpt)
         sections[pos] = labels[pos] + excerpt
-    return "\n\n".join(sections), total_pages
+    return "\n\n".join(sections)
 
 
 def _read_all_pages_cleaned(file_path: str) -> tuple[list[tuple[int, str]], int]:
