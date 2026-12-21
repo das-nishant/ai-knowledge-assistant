@@ -3,18 +3,19 @@ import { Conversation, Message } from '../types';
 import { chatService } from '../services/chat';
 
 interface Composer {
+  scopeEdited: boolean;
   inputPrompt: string;
   selectedDocumentId: number | null;
   selectedFolder: string | null;
 }
 
-const blankComposer: Composer = { inputPrompt: '', selectedDocumentId: null, selectedFolder: null };
+const blankComposer: Composer = { scopeEdited: false, inputPrompt: '', selectedDocumentId: null, selectedFolder: null };
 const composers = new Map<number, Composer>();
 
-function rememberComposer({ currentConversationId, inputPrompt, selectedDocumentId, selectedFolder }: ChatState) {
+function rememberComposer({ currentConversationId, inputPrompt, selectedDocumentId, selectedFolder, scopeEdited }: ChatState) {
   if (currentConversationId === null) return;
-  if (inputPrompt || selectedDocumentId !== null || selectedFolder !== null) {
-    composers.set(currentConversationId, { inputPrompt, selectedDocumentId, selectedFolder });
+  if (scopeEdited || inputPrompt || selectedDocumentId !== null || selectedFolder !== null) {
+    composers.set(currentConversationId, { inputPrompt, selectedDocumentId, selectedFolder, scopeEdited });
   } else {
     composers.delete(currentConversationId);
   }
@@ -80,10 +81,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   clearError: () => set({ failedPrompt: null, error: null }),
 
   setSelectedDocumentId: (docId: number | null) =>
-    set({ selectedDocumentId: docId, ...(docId !== null ? { selectedFolder: null } : {}) }),
+    set({ scopeEdited: true, selectedDocumentId: docId, ...(docId !== null ? { selectedFolder: null } : {}) }),
 
   setSelectedFolder: (folder: string | null) =>
-    set({ selectedFolder: folder, ...(folder !== null ? { selectedDocumentId: null } : {}) }),
+    set({ scopeEdited: true, selectedFolder: folder, ...(folder !== null ? { selectedDocumentId: null } : {}) }),
 
   fetchConversations: async () => {
     const request = ++list;
@@ -136,7 +137,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         searchMatch: missing ? null : messageId ?? null,
         error: missing ? 'This message is no longer available.' : null,
         currentTitle: detail.title,
-        ...(composers.has(conversationId) ? {} : {
+        ...(get().scopeEdited || composers.has(conversationId) ? {} : {
           selectedDocumentId: detail.scope_document_id ?? null,
           selectedFolder: detail.scope_folder ?? null,
         }),
