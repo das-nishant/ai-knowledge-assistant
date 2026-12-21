@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 from starlette.concurrency import run_in_threadpool
+from app.api.deps import get_ai_user
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from langchain_groq import ChatGroq
@@ -186,7 +187,7 @@ async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     folder: str | None = Form(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     if not file.filename:
@@ -275,7 +276,7 @@ async def upload_document(
 async def ingest_url_document(
     request: DocumentUrlRequest,
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     user_id = current_user.id
@@ -390,7 +391,7 @@ def _is_rate_limit_err(exc: Exception) -> bool:
 @router.post("/{document_id}/summary", response_model=DocumentSummaryResponse)
 def generate_document_summary(
     document_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id)
@@ -579,7 +580,7 @@ def retry_pending_deletions(after_id: int = 0, batch_size: int = 25) -> int:
 @router.post("/{document_id}/reindex/", response_model=DocumentResponse)
 def reindex_document(
     document_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
