@@ -307,8 +307,10 @@ def _prepare_rag_context(
             query = query.where(Document.folder == clean_folder)
         scope = [key or doc_id for doc_id, key in db.execute(query)]
         db.rollback()  # Release the read connection during retrieval.
-        if clean_folder and not scope:
-            raise HTTPException(409, "No indexed documents available in this folder.")
+        if not scope:
+            if clean_folder:
+                raise HTTPException(409, "No indexed documents available in this folder.")
+            raise HTTPException(409, "Upload a document and wait for indexing before asking a question.")
 
     # Query planning itself may call the model.
     if db is not None and user_id is not None:

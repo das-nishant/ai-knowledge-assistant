@@ -53,6 +53,13 @@ def override_get_db():
 main_app.app.dependency_overrides[get_db] = override_get_db
 
 
+def seed_indexed_document(user_id):
+    with TestingSessionLocal() as db:
+        db.add(document_api.Document(filename="fixture.txt", filepath="fixture.txt",
+                                     user_id=user_id, status="indexed"))
+        db.commit()
+
+
 class ApiIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -75,9 +82,10 @@ class ApiIntegrationTests(unittest.TestCase):
     def test_chat_rejects_stale_ids_and_rolls_back_failures(self):
         from sqlalchemy.exc import SQLAlchemyError
         from app.models import Conversation, Message
-        headers, _ = self._register_and_auth_headers()
+        headers, user = self._register_and_auth_headers()
+        seed_indexed_document(user["id"])
         other, _ = self._register_and_auth_headers(email="other@example.com")
-        with patch.object(chat_service, "get_chain") as chain, patch.object(
+        with patch.object(chat_service, "retrieve_documents", return_value=[]), patch.object(chat_service, "get_chain") as chain, patch.object(
             chat_service, "generate_title", return_value="Title"
         ):
             chain.return_value.invoke.side_effect = RuntimeError("offline")
@@ -123,7 +131,8 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.get("/documents/stats", headers=headers).json()["total_documents"], 3)
 
     def test_regeneration_preserves_original_on_provider_failure(self):
-        headers, _ = self._register_and_auth_headers()
+        headers, user = self._register_and_auth_headers()
+        seed_indexed_document(user["id"])
         chain = MagicMock()
         chain.invoke.side_effect = ["Original", RuntimeError("413"), RuntimeError("offline")]
         with patch.object(chat_service, "retrieve_documents", return_value=[]), patch.object(chat_service, "generate_title", return_value="Test"), patch.object(

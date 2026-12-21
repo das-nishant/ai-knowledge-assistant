@@ -11,7 +11,8 @@ class EventTests(unittest.TestCase):
         case = test_api.ApiIntegrationTests()
         case.setUpClass()
         case.setUp()
-        headers, _ = case._register_and_auth_headers()
+        headers, user = case._register_and_auth_headers()
+        test_api.seed_indexed_document(user["id"])
         service = test_api.chat_service
         with self.assertLogs(logger, "INFO") as captured, \
              patch.object(service, "retrieve_documents", return_value=[]), \

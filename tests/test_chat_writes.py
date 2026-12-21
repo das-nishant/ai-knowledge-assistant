@@ -8,7 +8,8 @@ class ChatWrites(unittest.TestCase):
         case = fixtures.ApiIntegrationTests()
         case.setUpClass()
         case.setUp()
-        headers, _ = case._register_and_auth_headers()
+        headers, user = case._register_and_auth_headers()
+        fixtures.seed_indexed_document(user["id"])
         client = case.client
         service = fixtures.chat_service
         with patch.object(service, "retrieve_documents", return_value=[]), \

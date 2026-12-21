@@ -57,3 +57,24 @@ class DocumentScope(unittest.TestCase):
                     result = case.client.post(route, headers=headers, json={"message": "Summarize", **args})
                     self.assertEqual(result.status_code, code)
             plan.assert_not_called()
+
+    def test_empty_library_never_spends_quota_or_calls_model(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, owner = case._register_and_auth_headers()
+        _, other = case._register_and_auth_headers(email="another@example.com")
+        fixtures.seed_indexed_document(other["id"])
+        with fixtures.TestingSessionLocal() as db:
+            db.add(Document(user_id=owner["id"], filename="waiting.pdf", filepath="waiting", status="processing"))
+            db.commit()
+        with patch.object(fixtures.chat_service, "plan_search_queries") as plan, \
+             patch.object(fixtures.chat_service, "get_chain") as chain:
+            for route in ("/chat", "/chat/stream"):
+                result = case.client.post(route, headers=headers, json={"message": "Hello"})
+                self.assertEqual(result.status_code, 409)
+                self.assertIn("indexing", result.json()["detail"])
+            plan.assert_not_called()
+            chain.assert_not_called()
+        self.assertEqual(case.client.get("/auth/usage", headers=headers).json()["queries_today"], 0)
+        self.assertEqual(case.client.get("/conversations", headers=headers).json(), [])
