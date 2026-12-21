@@ -65,6 +65,30 @@ def seed_indexed_document(user_id):
 
 
 class ApiIntegrationTests(unittest.TestCase):
+    def test_delayed_turn_cannot_attach_to_replacement_chat(self):
+        from app.repositories.conversation_repository import delete_conversation
+        from fastapi import HTTPException
+
+        _, user = self._register_and_auth_headers()
+        uid = user["id"]
+        with TestingSessionLocal() as db, patch.object(chat_service, "generate_title", return_value="Test"), \
+             patch.object(chat_service, "_run_rag_pipeline", return_value=("answer", [])) as pipeline:
+            old = chat_service.generate_response(db, "original", uid)["conversation_id"]
+
+            def replace(*args, **kwargs):
+                with TestingSessionLocal() as other:
+                    delete_conversation(other, old, uid)
+                    pipeline.side_effect = None
+                    chat_service.generate_response(other, "replacement", uid)
+                return "late answer", []
+
+            pipeline.side_effect = replace
+            with self.assertRaises(HTTPException) as caught:
+                chat_service.generate_response(db, "old followup", uid, conversation_id=old)
+            self.assertEqual(caught.exception.status_code, 404)
+            messages = db.query(chat_service.Message).order_by(chat_service.Message.id).all()
+            self.assertEqual([m.content for m in messages], ["replacement", "answer"])
+
     @classmethod
     def setUpClass(cls):
         Base.metadata.create_all(bind=TEST_ENGINE)
