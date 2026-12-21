@@ -48,3 +48,27 @@ class MigrationTests(TestCase):
             self.assertGreater(next_id, 9)
             conn.exec_driver_sql("DELETE FROM documents")
             self.assertGreater(conn.exec_driver_sql(insert).lastrowid, next_id)
+
+    def test_chat_ids_and_history_survive_sqlite_upgrade(self):
+        engine = create_engine("sqlite://")
+        with engine.begin() as conn:
+            config = migrations.Config("alembic.ini")
+            config.attributes["connection"] = conn
+            migrations.command.upgrade(config, "0010")
+        with engine.begin() as conn:
+            sql = conn.exec_driver_sql
+            sql("PRAGMA foreign_keys=ON")
+            self.assertEqual(sql("PRAGMA foreign_keys").scalar(), 1)
+            sql("INSERT INTO users (id, name, email, hashed_password) VALUES (1,'a','a','x')")
+            sql("INSERT INTO conversations (id,user_id,share_token) VALUES (5,1,'saved')")
+            sql("INSERT INTO messages (id,conversation_id,role,content) VALUES (7,5,'user','hello')")
+            migrations.command.upgrade(config, "head")
+            self.assertEqual(sql("SELECT share_token FROM conversations WHERE id=5").scalar(), "saved")
+            self.assertEqual(sql("SELECT content FROM messages WHERE id=7 AND conversation_id=5").scalar(), "hello")
+            sql("DELETE FROM conversations")
+            self.assertEqual(sql("SELECT count(*) FROM messages").scalar(), 0)
+            cid = sql("INSERT INTO conversations (user_id) VALUES (1)").lastrowid
+            mid = sql("INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user','new')", (cid,)).lastrowid
+            self.assertGreater(cid, 5)
+            self.assertGreater(mid, 7)
+            self.assertEqual(sql("PRAGMA foreign_key_check").all(), [])

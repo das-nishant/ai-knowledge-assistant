@@ -10,6 +10,7 @@ class Conversation(Base):
 
     __table_args__ = (
         Index("ix_conversations_user_updated", "user_id", "updated_at", "id"),
+        {"sqlite_autoincrement": True},
     )
 
     id = Column(Integer, primary_key=True, index=True)

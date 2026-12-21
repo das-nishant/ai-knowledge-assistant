@@ -515,6 +515,11 @@ def _run_rag_pipeline(
 
 
 def _lock_unchanged(db: Session, user_id: int, conversation_id: int, latest_id: int | None):
+    # SQLite ignores FOR UPDATE. Reserve the writer before checking the latest message.
+    if db.get_bind().dialect.name == "sqlite":
+        conn = db.connection()
+        if not conn.connection.driver_connection.in_transaction:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
     conversation = db.query(Conversation).filter_by(
         id=conversation_id, user_id=user_id
     ).with_for_update().first()
