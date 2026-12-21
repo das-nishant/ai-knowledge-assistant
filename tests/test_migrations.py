@@ -56,6 +56,7 @@ class MigrationTests(TestCase):
             config.attributes["connection"] = conn
             migrations.command.upgrade(config, "0010")
         with engine.begin() as conn:
+            config.attributes["connection"] = conn
             sql = conn.exec_driver_sql
             sql("PRAGMA foreign_keys=ON")
             self.assertEqual(sql("PRAGMA foreign_keys").scalar(), 1)
