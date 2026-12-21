@@ -30,3 +30,21 @@ class MigrationTests(TestCase):
             conn.exec_driver_sql("INSERT INTO assistant_migrations VALUES (3)")
         with self.assertRaisesRegex(RuntimeError, "Unsupported"):
             migrations.migrate(engine)
+
+    def test_document_identity_survives_deletion_and_upgrade(self):
+        engine = create_engine("sqlite://")
+        with engine.begin() as conn:
+            config = migrations.Config("alembic.ini")
+            config.attributes["connection"] = conn
+            migrations.command.upgrade(config, "0009")
+            conn.exec_driver_sql("INSERT INTO users (id, name, email, hashed_password) VALUES (1,'a','a','x')")
+            conn.exec_driver_sql("INSERT INTO conversations (user_id, scope_document_id) VALUES (1,9)")
+            insert = "INSERT INTO documents (user_id, filename, filepath) VALUES (1,'a.pdf','a.pdf')"
+            original = conn.exec_driver_sql(insert).lastrowid
+            migrations.command.upgrade(config, "head")
+            self.assertEqual(conn.exec_driver_sql("SELECT id FROM documents").scalar(), original)
+            self.assertIn("ix_documents_user_status", {i["name"] for i in inspect(conn).get_indexes("documents")})
+            next_id = conn.exec_driver_sql(insert).lastrowid
+            self.assertGreater(next_id, 9)
+            conn.exec_driver_sql("DELETE FROM documents")
+            self.assertGreater(conn.exec_driver_sql(insert).lastrowid, next_id)
