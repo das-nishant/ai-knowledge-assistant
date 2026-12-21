@@ -13,7 +13,10 @@ from app.services.provider_errors import EmptyOutput, provider_error, provider_l
 from app.services.usage_service import reserve_generation
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
-from app.rag.retriever import relevant_passages, retrieve_documents, rerank_with_rrf, build_metadata_filter, chunk_key
+from app.rag.retriever import (
+    PAGE_REFERENCE, PAGE_SPAN, relevant_passages, retrieve_documents,
+    rerank_with_rrf, build_metadata_filter, chunk_key,
+)
 from app.rag.vectorstore import get_vectorstore
 from app.models.document import Document
 from app.models import Conversation, Message
@@ -72,21 +75,20 @@ def extract_target_pages(query: str, max_pages: int = 10) -> list[int]:
     """Extract single page numbers or page ranges (e.g. 'page 5', 'pages 10-12', 'pages 1 to 10')."""
     pages: list[int] = []
 
-    # Check page ranges like "pages 10-12" or "pages 10 to 12"
-    for start_s, end_s in re.findall(r'\bpages?\s*(\d+)\s*(?:-|to|through)\s*(\d+)\b', query, re.IGNORECASE):
-        start, end = int(start_s), int(end_s)
-        if 1 <= start <= end:
-            for p in range(start, min(end, start + max_pages - 1) + 1):
-                if p not in pages:
-                    pages.append(p)
-
-    # Check individual page mentions like "page 12", "p. 5", "page number 50"
-    for p_s in re.findall(r'\b(?:page|p\.?)\s*(?:number\s*)?(\d+)\b', query, re.IGNORECASE):
-        p = int(p_s)
-        if p >= 1 and p not in pages:
-            pages.append(p)
-        if len(pages) >= max_pages:
-            break
+    # Match the entire list so "pages 2, 4 and 6" cannot become a library search.
+    for match in PAGE_REFERENCE.finditer(query):
+        for part in re.finditer(PAGE_SPAN, match[1], re.IGNORECASE):
+            numbers = re.findall(r"\d+", part[0])
+            if any(len(n) > 9 for n in numbers):
+                raise HTTPException(422, "Choose a valid page number.")
+            start, end = int(numbers[0]), int(numbers[-1])
+            if not 1 <= start <= end:
+                raise HTTPException(422, "Choose a valid page or ascending page range starting at 1.")
+            for page in range(start, end + 1):
+                if page not in pages:
+                    pages.append(page)
+                if len(pages) >= max_pages:
+                    return pages
 
     return pages[:max_pages]
 
@@ -318,6 +320,10 @@ def _prepare_rag_context(
                 raise HTTPException(409, "No indexed documents available in this folder.")
             raise HTTPException(409, "Upload a document and wait for indexing before asking a question.")
 
+    requested_pages = extract_target_pages(message, 11)
+    if len(requested_pages) > 10:
+        raise HTTPException(422, "Please request at most 10 pages at a time.")
+
     # Query planning itself may call the model.
     if db is not None and user_id is not None:
         reserve_generation(db, user_id)
@@ -344,7 +350,7 @@ def _prepare_rag_context(
     )
 
     # Smart page / page-range extraction & broad overview distributed sampling
-    target_pages = extract_target_pages(message) or extract_target_pages(primary_query)
+    target_pages = requested_pages or extract_target_pages(primary_query)
     if not target_pages and is_overview:
         target_pages = [1, 2]
         if db is not None and document_id is not None:
@@ -391,6 +397,15 @@ def _prepare_rag_context(
 
     if db is not None:
         db.rollback()  # Do not hold locks during inference.
+    if requested_pages:
+        # Both semantic candidates and page lookups must respect explicit pages.
+        # Overview samples alone do not restrict the rest of the document.
+        docs = [doc for doc in docs if doc.metadata.get("page") in requested_pages]
+        found = {doc.metadata["page"] for doc in docs if doc.page_content.strip()}
+        missing = [str(page) for page in requested_pages if page not in found]
+        if missing:
+            raise HTTPException(422, "No supporting passages found on requested page(s) "
+                                + ", ".join(missing) + ". Check the page numbers or rephrase your question.")
     context_budget = 12000 if (target_pages or is_overview) else MAX_CONTEXT_CHARS
     context, sources = _build_context(docs, context_budget)
     return docs, context, sources

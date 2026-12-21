@@ -183,6 +183,15 @@ def rerank_with_rrf(
     return [doc_by_key[k] for k in sorted_keys[:top_k]]
 
 
+# Keep extraction and topic matching consistent. "p. 5" is a page, "p53" a possible topic.
+PAGE_SPAN = r"\d+\b(?:\s*(?:[-–—]|to|through)\s*\d+\b)?"
+PAGE_REFERENCE = re.compile(
+    rf"\b(?:pages?|p\.|p(?=\s))\s*(?:number\s*)?"
+    rf"({PAGE_SPAN}(?:\s*(?:,\s*(?:and\s+)?|and\s+|&)\s*{PAGE_SPAN})*)",
+    re.IGNORECASE,
+)
+
+
 # Cosine similarity is independent of Chroma's configured distance metric.
 MIN_COSINE = 0.35
 
@@ -191,7 +200,7 @@ def relevant_passages(query: str, docs: list, store) -> list:
     """Accept strong term matches or semantic matches, preserving retrieval order."""
     if not docs:
         return []
-    topic = re.sub(r"\b(?:pages?|p\.?)\s*(?:number\s*)?\d+(?:\s*(?:-|to|through)\s*\d+)?", "", query, flags=re.I)
+    topic = PAGE_REFERENCE.sub("", query)
     terms = {t.casefold() for t in extract_priority_keywords(topic, 12)
              if t.casefold() not in {"is", "of", "in", "on", "do", "to", "it", "an", "at", "as", "be", "by", "or", "me"}}
     if not terms and topic != query:
