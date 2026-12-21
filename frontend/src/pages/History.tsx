@@ -79,11 +79,20 @@ export const History: React.FC = () => {
     }
   };
 
-  const handleSaveRename = (id: number) => {
-    if (editTitle.trim()) {
-      renameConversation(id, editTitle.trim());
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [savingTitle, setSavingTitle] = useState(false);
+
+  const handleSaveRename = async (id: number) => {
+    if (savingTitle) return;
+    if (!editTitle.trim()) {
+      setRenameError('Enter a title.');
+      return;
     }
-    setEditingId(null);
+    setSavingTitle(true);
+    const error = await renameConversation(id, editTitle.trim());
+    setSavingTitle(false);
+    setRenameError(error ?? null);
+    if (!error) setEditingId(null);
   };
 
   const handleClearAll = async () => {
@@ -192,15 +201,29 @@ export const History: React.FC = () => {
                     </div>
 
                     {editingId === conv.id ? (
-                      <input
-                        type="text"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        onBlur={() => handleSaveRename(conv.id)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleSaveRename(conv.id)}
-                        autoFocus
-                        className="bg-white dark:bg-slate-800 border border-indigo-500 text-slate-900 dark:text-white text-xs px-2 py-1 rounded w-full"
-                      />
+                      <div>
+                        <input
+                          aria-label="Conversation title"
+                          value={editTitle}
+                          readOnly={savingTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          onBlur={() => { if (!renameError) handleSaveRename(conv.id); }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                            if (e.key === 'Enter' && renameError) handleSaveRename(conv.id);
+                            if (e.key === 'Escape' && !savingTitle) setEditingId(null);
+                          }}
+                          autoFocus
+                          className="bg-white dark:bg-slate-900 border border-indigo-500 rounded px-2 py-1 text-xs w-full"
+                        />
+                        {renameError && (
+                          <div role="alert" className="text-xs text-red-600 dark:text-red-400">
+                            {renameError}
+                            <button disabled={savingTitle} className="ml-2 underline" onClick={() => handleSaveRename(conv.id)}>Retry rename</button>
+                            <button disabled={savingTitle} className="ml-2 underline" onClick={() => setEditingId(null)}>Cancel</button>
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <h3 className="font-bold text-slate-900 dark:text-white text-sm truncate">
                         {conv.title || 'New Conversation'}
@@ -218,9 +241,11 @@ export const History: React.FC = () => {
                     </button>
                     <button
                       onClick={() => {
+                        setRenameError(null);
                         setEditingId(conv.id);
                         setEditTitle(conv.title || '');
                       }}
+                      disabled={editingId !== null}
                       title="Rename"
                       className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     >
