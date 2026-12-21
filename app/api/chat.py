@@ -77,6 +77,7 @@ def chat(
         conversation_id=request.conversation_id,
         document_id=request.document_id,
         folder=request.folder,
+        use_saved_scope=request.model_fields_set.isdisjoint({"folder", "document_id"}),
     )
 
     return ChatResponse(
@@ -101,6 +102,7 @@ def chat_stream(
         conversation_id=request.conversation_id,
         document_id=request.document_id,
         folder=request.folder,
+        use_saved_scope=request.model_fields_set.isdisjoint({"folder", "document_id"}),
     )
     return StreamingResponse(
         generator,
