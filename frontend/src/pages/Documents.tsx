@@ -164,10 +164,11 @@ export const Documents: React.FC = () => {
     const cleaned = targetFolder?.trim() || null;
     const docId = moveDoc.id;
     setMoveDoc(null);
-    if (cleaned) {
+    const moved = await updateDocumentFolder(docId, cleaned);
+    // Only a confirmed move makes the server document list own this folder.
+    if (moved && cleaned) {
       setCustomFolders((prev) => prev.filter((f) => f !== cleaned));
     }
-    await updateDocumentFolder(docId, cleaned);
   };
 
   const handleAskInChat = (documentId: number) => {
