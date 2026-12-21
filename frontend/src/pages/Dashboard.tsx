@@ -34,11 +34,21 @@ export const Dashboard: React.FC = () => {
     authService.getUsage().then(setUsage).catch(() => {});
   }, [fetchDocuments, fetchStats, fetchConversations]);
 
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const upload = async (file: File) => {
+    if (useDocumentStore.getState().isUploading) return;
+    setUploadError(null);
+    if (!await upload(file)) {
+      setUploadError(useDocumentStore.getState().error || 'Failed to upload document');
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       e.target.value = '';
-      await uploadDocument(file);
+      await upload(file);
     }
   };
 
@@ -46,7 +56,7 @@ export const Dashboard: React.FC = () => {
     e.preventDefault();
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      await uploadDocument(e.dataTransfer.files[0]);
+      await upload(e.dataTransfer.files[0]);
     }
   };
 
@@ -192,6 +202,11 @@ export const Dashboard: React.FC = () => {
               className="hidden"
             />
           </label>
+          {uploadError && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {uploadError} — Select or drop the file again to retry.
+            </p>
+          )}
         </div>
       </div>
 
