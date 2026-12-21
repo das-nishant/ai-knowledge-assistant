@@ -18,7 +18,7 @@ from app.core.config import (
 from app.core.database import get_db, SessionLocal
 from app.api.pagination import Pagination
 from app.services import document_service
-from app.services.usage_service import enforce_document_quota
+from app.services.usage_service import enforce_document_quota, enforce_query_quota, reserve_generation
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.document import Document
@@ -402,13 +402,17 @@ def generate_document_summary(
             detail="Document not found",
         )
 
-    doc_kind = _document_kind_label(doc.filename)
+    user_id = current_user.id
+    enforce_query_quota(db, user_id)
+    filename, filepath, page_count = doc.filename, doc.filepath, doc.page_count
+    db.rollback()  # Release the read transaction before extraction and inference.
+    doc_kind = _document_kind_label(filename)
     try:
-        sample_text, total_pages = extract_summary_sample(doc.filepath, max_pages=24, max_chars=16000)
+        sample_text, total_pages = extract_summary_sample(filepath, max_pages=24, max_chars=16000)
     except Exception as e:
         failure("summary_read_failed", e, document_id)
         sample_text = ""
-        total_pages = doc.page_count or 0
+        total_pages = page_count or 0
 
     if not sample_text:
         raise HTTPException(
@@ -422,10 +426,10 @@ def generate_document_summary(
             detail="AI summary service is not configured (missing GROQ_API_KEY).",
         )
 
-    section_word = "sections" if Path(doc.filepath).suffix.lower() != ".pdf" else "pages"
+    section_word = "sections" if Path(filepath).suffix.lower() != ".pdf" else "pages"
 
     def _build_prompt(excerpts: str) -> str:
-        return f"""You are an expert document analyst AI. Generate a clear, thorough, and strictly grounded executive summary for the {doc_kind} '{doc.filename}' ({total_pages} total {section_word}), using ONLY the excerpts below sampled across the entire document.
+        return f"""You are an expert document analyst AI. Generate a clear, thorough, and strictly grounded executive summary for the {doc_kind} '{filename}' ({total_pages} total {section_word}), using ONLY the excerpts below sampled across the entire document.
 
 Rules:
 - Base every claim strictly on the provided excerpts. Do not invent facts, tools, numbers, or conclusions.
@@ -450,6 +454,7 @@ Provide a structured, well-organized Markdown summary:
 """
 
     prompt = _build_prompt(sample_text)
+    reserve_generation(db, user_id)
     try:
         llm = ChatGroq(
             model=GROQ_MODEL,
@@ -489,8 +494,8 @@ Provide a structured, well-organized Markdown summary:
             )
 
     return DocumentSummaryResponse(
-        document_id=doc.id,
-        filename=doc.filename,
+        document_id=document_id,
+        filename=filename,
         summary=summary_text,
     )
 
