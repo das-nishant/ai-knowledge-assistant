@@ -383,9 +383,22 @@ def _document_kind_label(filename: str) -> str:
     }.get(ext, "document")
 
 
-def _is_rate_limit_err(exc: Exception) -> bool:
-    err_str = str(exc).lower()
-    return any(tok in err_str for tok in ("413", "429", "rate_limit", "rate limit", "tpm"))
+class _EmptySummary(Exception):
+    pass
+
+
+def _summary_limit(exc: Exception) -> int | None:
+    code = getattr(exc, "status_code", None)
+    if code is not None:
+        return code if code in (413, 429) else None
+    # Some provider wrappers expose only the error text.
+    text = str(exc).lower()
+    if any(marker in text for marker in ("rate_limit_exceeded", "rate limit", "tpm")):
+        return 429
+    for code in (413, 429):
+        if str(code) in text.replace(":", " ").split():
+            return code
+    return None
 
 
 @router.post("/{document_id}/summary", response_model=DocumentSummaryResponse)
@@ -454,7 +467,6 @@ Provide a structured, well-organized Markdown summary:
 - 3 specific questions the user can ask about this content
 """
 
-    prompt = _build_prompt(sample_text)
     reserve_generation(db, user_id)
     try:
         llm = ChatGroq(
@@ -463,36 +475,31 @@ Provide a structured, well-organized Markdown summary:
             temperature=0.2,
             max_retries=1,
         )
-        res = llm.invoke(prompt)
-        summary_text = (getattr(res, "content", "") or "").strip()
-        if not summary_text:
-            raise ValueError("LLM returned an empty summary.")
-    except Exception as e:
-        if _is_rate_limit_err(e) or isinstance(e, ValueError):
-            try:
-                compact_limit = min(5500, max(2500, len(sample_text) // 2))
-                compact_prompt = _build_prompt(sample_text[:compact_limit])
-                res = llm.invoke(compact_prompt)
-                summary_text = (getattr(res, "content", "") or "").strip()
-                if not summary_text:
-                    raise ValueError("LLM returned an empty compact summary.")
-            except Exception as retry_err:
-                failure("summary_retry_failed", retry_err, document_id)
-                status_code = (
-                    status.HTTP_429_TOO_MANY_REQUESTS
-                    if _is_rate_limit_err(retry_err) or _is_rate_limit_err(e)
-                    else status.HTTP_500_INTERNAL_SERVER_ERROR
-                )
-                raise HTTPException(
-                    status_code=status_code,
-                    detail="AI rate limit reached (tokens per minute). Please wait ~30 seconds and try again.",
-                )
-        else:
-            failure("summary_failed", e, document_id)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to generate summary. Please try again later.",
-            )
+    except Exception as exc:
+        failure("summary_initialization_failed", exc, document_id)
+        raise HTTPException(503, "AI summary service unavailable. Please try again later.") from exc
+
+    # One compact retry shares the same reservation. Report the final failure.
+    compact_limit = min(5500, max(2500, len(sample_text) // 2))
+    for attempt, excerpts in enumerate((sample_text, sample_text[:compact_limit])):
+        try:
+            res = llm.invoke(_build_prompt(excerpts))
+            summary_text = (getattr(res, "content", "") or "").strip()
+            if not summary_text:
+                raise _EmptySummary()
+            break
+        except Exception as exc:
+            limit = _summary_limit(exc)
+            if attempt == 0 and (limit or isinstance(exc, _EmptySummary)):
+                continue
+            failure("summary_retry_failed" if attempt else "summary_failed", exc, document_id)
+            if isinstance(exc, _EmptySummary):
+                raise HTTPException(502, "The AI returned an empty summary. Please try again.") from exc
+            if limit == 429:
+                raise HTTPException(429, "AI rate limit reached. Please try again later.") from exc
+            if limit == 413:
+                raise HTTPException(502, "The summary request exceeded the AI provider's size limit.") from exc
+            raise HTTPException(503, "AI summary service unavailable. Please try again later.") from exc
 
     return DocumentSummaryResponse(
         document_id=document_id,
