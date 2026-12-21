@@ -115,3 +115,19 @@ it('isolates drafts and scope and forgets both on session reset', async () => {
   await state().selectConversation(1);
   expect(state()).toMatchObject({ inputPrompt: '', selectedDocumentId: null, selectedFolder: null });
 });
+
+it('remembers an explicit all-documents selection even without a draft', async () => {
+  for (const saved of [{ scope_document_id: 4 }, { scope_folder: 'Notes' }]) {
+    state().clearAllConversations();
+    vi.mocked(chatService.getConversationDetail).mockResolvedValue({ messages: [], ...saved } as any);
+    await state().selectConversation(1);
+    state().setSelectedFolder(null);
+    state().setSelectedDocumentId(null);
+    await state().selectConversation(2);
+    await state().selectConversation(1);
+    expect(state()).toMatchObject({ selectedDocumentId: null, selectedFolder: null, inputPrompt: '' });
+    state().clearAllConversations();
+    await state().selectConversation(1);
+    expect(state().selectedDocumentId ?? state().selectedFolder).toBe(saved.scope_document_id ?? saved.scope_folder);
+  }
+});
