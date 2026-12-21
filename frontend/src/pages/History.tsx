@@ -91,11 +91,13 @@ export const History: React.FC = () => {
 
   // Deletion, filtering and pagination can remove the editor without a cancel event.
   useEffect(() => {
+    // A failed load cannot tell us whether the edited conversation was removed.
+    if (isLoadingConversations || loadFailed) return;
     if (editingId === null || savingTitle || filteredConversations.some(row => row.id === editingId)) return;
     setEditingId(null);
     setEditTitle('');
     setRenameError(null);
-  }, [editingId, filteredConversations, savingTitle]);
+  }, [editingId, filteredConversations, savingTitle, isLoadingConversations, loadFailed]);
 
   const handleSaveRename = async (id: number) => {
     if (savingTitle) return;

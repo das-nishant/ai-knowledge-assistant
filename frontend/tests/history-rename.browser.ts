@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test('history keeps the edited title after failure and retries', async ({ page }) => {
   let attempts = 0;
+  let offline = false;
   await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
   await page.route('http://127.0.0.1:8198/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -12,6 +13,7 @@ test('history keeps the edited title after failure and retries', async ({ page }
       return route.fulfill({ json: { ...row, title: 'Updated' } });
     }
     if (path === '/conversations') {
+      if (offline) return route.fulfill({ status: 503, json: {} });
       return route.fulfill({ json: attempts < 2 ? [row] : [{ ...row, title: 'Updated' }] });
     }
     return route.fulfill({ json: [] });
@@ -24,6 +26,12 @@ test('history keeps the edited title after failure and retries', async ({ page }
   await input.fill('Updated');
   await input.press('Enter');
   await expect(page.getByRole('alert')).toContainText('Operation failed');
+  await expect(input).toHaveValue('Updated');
+  offline = true;
+  await page.getByPlaceholder(/Search conversation history/).fill('Original');
+  await expect(page.getByText('Retry search')).toBeVisible();
+  offline = false;
+  await page.getByText('Retry search').click();
   await expect(input).toHaveValue('Updated');
   await page.getByText('Retry rename').click();
   await expect(page.getByRole('heading', { name: 'Updated' })).toBeVisible();
