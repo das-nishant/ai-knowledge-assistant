@@ -1,0 +1,47 @@
+import unittest
+from types import SimpleNamespace
+from pathlib import Path
+from unittest.mock import patch
+
+import test_api as fixtures
+
+
+class SummaryErrors(unittest.TestCase):
+    def test_summary_reports_final_provider_result(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, user = case._register_and_auth_headers()
+        api = fixtures.document_api
+        path = Path(fixtures._TMP_DIR.name) / "summary.txt"
+        path.write_text("A short sample.")
+        with fixtures.TestingSessionLocal.begin() as db:
+            db.add(api.Document(id=1, filename=path.name, filepath=str(path),
+                                user_id=user["id"], status="indexed"))
+
+        empty = SimpleNamespace(content="  ")
+        limited = RuntimeError("private details")
+        limited.status_code = 429
+        offline = RuntimeError("private details")
+        cases = [
+            ([empty, empty], 502, "empty summary"),
+            ([limited, offline], 503, "unavailable"),
+            ([empty, limited], 429, "rate limit"),
+            ([limited, empty], 502, "empty summary"),
+            ([RuntimeError("413"), RuntimeError("413")], 502, "size limit"),
+            ([ValueError("private details")], 503, "unavailable"),
+            ([empty, SimpleNamespace(content="Recovered")], 200, "Recovered"),
+            (None, 503, "unavailable"),
+        ]
+        for responses, code, message in cases:
+            with self.subTest(message=message), patch.object(api, "ChatGroq") as provider:
+                if responses is None:
+                    provider.side_effect = ValueError("private details")
+                else:
+                    provider.return_value.invoke.side_effect = responses
+                result = case.client.post("/documents/1/summary", headers=headers)
+                self.assertEqual(result.status_code, code, result.text)
+                self.assertIn(message, result.text)
+                self.assertNotIn("private details", result.text)
+                self.assertEqual(provider.return_value.invoke.call_count, len(responses or []))
+        self.assertEqual(case.client.get("/auth/usage", headers=headers).json()["queries_today"], len(cases))
