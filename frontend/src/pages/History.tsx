@@ -40,6 +40,8 @@ export const History: React.FC = () => {
   const [isClearingAll, setIsClearingAll] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [filteredConversations, setRows] = useState<Conversation[]>([]);
@@ -49,6 +51,7 @@ export const History: React.FC = () => {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadFailed(false);
     chatService.getConversations(offset, searchTerm).then(({ items, total }) => {
       if (!active) return;
       if (!items.length && offset > 0) {
@@ -58,12 +61,15 @@ export const History: React.FC = () => {
       setRows(items);
       setTotal(total);
     }).catch(() => {
-      if (active) setClearError('Could not load conversation history.');
+      if (!active) return;
+      setRows([]);
+      setTotal(0);
+      setLoadFailed(true);
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [conversations, offset, searchTerm]);
+  }, [conversations, offset, searchTerm, retry]);
 
   const handleSelect = (id: number) => {
     selectConversation(id);
@@ -180,6 +186,11 @@ export const History: React.FC = () => {
         <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-sm flex items-center justify-center gap-2">
           <span className="w-4 h-4 border-2 border-indigo-500 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
           Loading chat history...
+        </div>
+      ) : loadFailed ? (
+        <div role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
+          Could not load conversation history.
+          <button className="ml-2 underline" onClick={() => setRetry(value => value + 1)}>Retry search</button>
         </div>
       ) : filteredConversations.length === 0 ? (
         <div className="glass-panel p-12 rounded-2xl border border-slate-200 dark:border-white/10 text-center text-slate-500 dark:text-slate-400 space-y-3">
