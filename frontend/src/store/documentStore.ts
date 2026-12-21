@@ -35,19 +35,29 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
   let allDocuments = false;
   let activeSearch: string | undefined;
 
+  // Only the latest read can commit. Keep its indexing updates but apply any
+  // folder changes confirmed after the read began, including moves to root.
+  let pendingMoves: Map<number, Document['folder']> | undefined;
+  const mergeFolders = (items: Document[], moves: Map<number, Document['folder']>) =>
+    items.map(doc => moves.has(doc.id) ? { ...doc, folder: moves.get(doc.id) } : doc);
+
   // One poller per session, also started when reloading a page during indexing.
   const scheduleRefresh = (delay = POLL_INTERVAL_MS) => {
     clearTimeout(timer);
     if (!get().documents.some((doc) => doc.status === 'processing')) return;
     const request = revision;
     timer = setTimeout(async () => {
+      const moves = new Map<number, Document['folder']>();
+      pendingMoves = moves;
       try {
         const page = await documentService.getDocuments(activeSearch, get().offset, allDocuments);
         if (request !== revision) return;
-        set({ documents: page.items, total: page.total });
+        set({ documents: mergeFolders(page.items, moves), total: page.total });
         void get().fetchStats();
       } catch {
         if (request !== revision) return;
+      } finally {
+        if (pendingMoves === moves) pendingMoves = undefined;
       }
       scheduleRefresh(Math.min(delay * 1.5, 15000));
     }, delay);
@@ -66,6 +76,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
 
     reset: () => {
       session++;
+      pendingMoves = undefined;
       ++revision;
       clearTimeout(timer);
       activeSearch = undefined;
@@ -84,6 +95,8 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     fetchDocuments: async (search?: string, offset = 0, all = false) => {
       const request = ++revision;
       clearTimeout(timer);
+      const moves = new Map<number, Document['folder']>();
+      pendingMoves = moves;
       activeSearch = search;
       allDocuments = all;
       set({ isLoading: true, listFailed: false, error: null, hasLoaded: false });
@@ -93,7 +106,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         if (!page.items.length && offset > 0) {
           return get().fetchDocuments(search, Math.max(0, offset - PAGE_SIZE), all);
         }
-        set({ documents: page.items, total: page.total, offset, isLoading: false, hasLoaded: all });
+        set({ documents: mergeFolders(page.items, moves), total: page.total, offset, isLoading: false, hasLoaded: all });
         scheduleRefresh();
       } catch (err: any) {
         if (request !== revision) return;
@@ -103,6 +116,8 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
           error: err.response?.data?.detail || 'Failed to fetch documents',
           isLoading: false,
         });
+      } finally {
+        if (pendingMoves === moves) pendingMoves = undefined;
       }
     },
 
@@ -177,6 +192,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       try {
         const updated = await documentService.updateFolder(documentId, folder);
         if (owner !== session) return false;
+        pendingMoves?.set(documentId, updated.folder);
         set((state) => ({
           documents: state.documents.map((d) => (d.id === documentId ? updated : d)),
         }));
