@@ -78,3 +78,36 @@ class DocumentScope(unittest.TestCase):
             chain.assert_not_called()
         self.assertEqual(case.client.get("/auth/usage", headers=headers).json()["queries_today"], 0)
         self.assertEqual(case.client.get("/conversations", headers=headers).json(), [])
+
+    def test_no_usable_passages_stop_chat_and_preserve_existing_answers(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, user = case._register_and_auth_headers()
+        hits = fixtures.seed_indexed_document(user["id"])
+        service = fixtures.chat_service
+        prompt = {"message": "Find the code"}
+        with patch.object(service, "retrieve_documents", return_value=hits) as search, \
+             patch.object(service, "plan_search_queries", return_value=["code"]), \
+             patch.object(service, "get_chain") as chain, \
+             patch.object(service, "generate_title", return_value="Title") as title:
+            chain.return_value.invoke.return_value = "Original"
+            result = case.client.post("/chat", headers=headers, json=prompt)
+            url = f"/conversations/{result.json()['conversation_id']}"
+            before = case.client.get(url, headers=headers).json()["messages"]
+            chain.reset_mock()
+            title.reset_mock()
+            for matches in ([], [fixtures.LCDocument(page_content=" ", metadata=hits[0].metadata)],
+                            [fixtures.LCDocument(page_content="stale", metadata={
+                                **hits[0].metadata, "index_key": "old",
+                            })]):
+                search.return_value = matches
+                for suffix in ("", "/stream"):
+                    for route, body in (("/chat", prompt), (url + "/regenerate", {})):
+                        result = case.client.post(route + suffix, headers=headers, json=body)
+                        self.assertEqual(result.status_code, 422, result.text)
+                        self.assertIn("No supporting passages", result.json()["detail"])
+            chain.assert_not_called()
+            title.assert_not_called()
+            self.assertEqual(case.client.get(url, headers=headers).json()["messages"], before)
+            self.assertEqual(len(case.client.get("/conversations", headers=headers).json()), 1)

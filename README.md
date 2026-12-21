@@ -69,6 +69,9 @@ Open [the UI](http://localhost:5173). The browser defaults to
 A chat attempt counts before query planning and includes regenerations and
 interrupted streams. Deleting history does not restore credits. With the shared
 budget in PR #53, each summary counts once, including an automatic fallback.
+If retrieval finds no usable passages, chat returns HTTP 422 before generating
+an answer or changing history. The attempt still counts because query planning
+may already have used the model. An empty library is rejected before planning.
 A 429 can indicate this daily cap or a temporary provider rate limit.
 
 ## Architecture

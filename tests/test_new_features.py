@@ -50,14 +50,14 @@ class NewFeaturesTests(unittest.TestCase):
 
     def test_streaming_chat_and_regenerate_share_and_search(self):
         headers = self._auth_headers()
-        test_api.seed_indexed_document(self.client.get("/auth/me", headers=headers).json()["id"])
+        hits = test_api.seed_indexed_document(self.client.get("/auth/me", headers=headers).json()["id"])
         fake_chain = MagicMock()
         fake_chain.stream.side_effect = [
             iter(["Hello ", "world!"]),
             iter(["Updated ", "reply!"]),
         ]
 
-        with patch("app.services.chat_service.retrieve_documents", return_value=[]), \
+        with patch("app.services.chat_service.retrieve_documents", return_value=hits), \
              patch("app.services.chat_service.plan_search_queries", return_value=["neurons"]), \
              patch("app.services.chat_service.get_chain", return_value=fake_chain), \
              patch("app.services.chat_service.generate_title", return_value="Neural Networks"):
