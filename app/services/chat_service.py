@@ -254,7 +254,29 @@ def _clean_source_snippet(text: str, max_len: int = 900) -> str:
     return cleaned[:cut].rstrip() + "..."
 
 
-def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
+def _build_context(docs: list, budget: int, pages: list[int] | None = None) -> tuple[str, list[dict]]:
+    """Reserve space for each requested page before spending it on extra chunks."""
+    if not pages:
+        return _pack_excerpts(docs, budget)
+
+    remaining = budget - 2 * (len(pages) - 1)
+    parts, sources = [], []
+    for index, page in enumerate(pages):
+        page_docs = [doc for doc in docs if doc.metadata.get("page") == page]
+        allowance = remaining // (len(pages) - index)
+        try:
+            part, citations = _pack_excerpts(page_docs, allowance)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+            raise HTTPException(422, "Cannot fit evidence from every page. Request fewer pages.") from exc
+        remaining -= len(part)
+        parts.append(part)
+        sources.extend(citations)
+    return "\n\n".join(parts), sources
+
+
+def _pack_excerpts(docs: list, budget: int) -> tuple[str, list[dict]]:
     """Only expose excerpts actually included in this generation attempt."""
     parts = []
     sources: list[dict] = []
@@ -273,7 +295,10 @@ def _build_context(docs: list, budget: int) -> tuple[str, list[dict]]:
         available = budget - len(header) - (2 if parts else 0)
         if available <= 0:
             break
-        excerpt = doc.page_content[:available]
+        # The source header already names the file and page. Avoid spending
+        # a small retry allowance on the same synthetic header twice.
+        content = doc.page_content.removeprefix(f"Page {page} of {filename}: ").lstrip()
+        excerpt = content[:available]
         if not excerpt.strip():
             continue
         parts.append(header + excerpt)
@@ -431,7 +456,7 @@ def _prepare_rag_context(
             raise HTTPException(422, "No supporting passages found on requested page(s) "
                                 + ", ".join(missing) + ". Check the page numbers or rephrase your question.")
     context_budget = 12000 if (target_pages or is_overview) else MAX_CONTEXT_CHARS
-    context, sources = _build_context(docs, context_budget)
+    context, sources = _build_context(docs, context_budget, requested_pages)
     return docs, context, sources
 
 
@@ -468,7 +493,7 @@ def _run_rag_pipeline(
         except Exception as exc:
             if attempt == 0 and provider_limit(exc):
                 failure("context_retry", exc, document_id)
-                context, sources = _build_context(docs, 2000)
+                context, sources = _build_context(docs, 2000, extract_target_pages(message))
                 history = []
                 continue
             failure("generation_retry_failed" if attempt else "generation_failed", exc, document_id)
@@ -601,7 +626,7 @@ def _stream_rag_events(
             if attempt == 0 and not chunks and provider_limit(exc):
                 failure("context_retry", exc, document_id)
                 try:
-                    context, sources = _build_context(docs, 2000)
+                    context, sources = _build_context(docs, 2000, extract_target_pages(message))
                 except HTTPException as err:
                     yield _sse_event({"type": "error", "status": err.status_code, "detail": err.detail})
                     return
