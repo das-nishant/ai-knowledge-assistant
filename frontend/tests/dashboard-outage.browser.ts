@@ -18,6 +18,7 @@ test('dashboard distinguishes unavailable lists and totals from an empty account
   await page.goto('/dashboard');
   await expect(page.getByText('Recent documents unavailable.')).toBeVisible();
   await expect(page.getByText('Recent conversations unavailable.')).toBeVisible();
+  await expect(page.getByText("No conversations yet", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/No documents uploaded yet/)).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '—', exact: true })).toHaveCount(4);
   offline = false;

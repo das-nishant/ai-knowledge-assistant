@@ -23,6 +23,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
   const {
     conversations,
     conversationCount,
+    conversationsFailed,
+    isLoadingConversations,
     currentConversationId,
     fetchConversations,
     selectConversation,
@@ -108,14 +110,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
             Recent Chats
           </p>
           <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 dark:text-slate-400">
-            {conversationCount}
+            {conversationsFailed || isLoadingConversations ? '—' : conversationCount}
           </span>
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-1 pr-1">
-          {conversations.length === 0 ? (
+          {conversationsFailed ? (
+            <button className="text-xs px-3 py-4 underline" onClick={() => fetchConversations()}>
+              Retry recent chats
+            </button>
+          ) : conversations.length === 0 ? (
             <p className="text-xs text-slate-400 dark:text-slate-500 px-3 py-4 text-center italic">
-              No conversations yet
+              {isLoadingConversations ? 'Loading chats…' : 'No conversations yet'}
             </p>
           ) : (
             conversations.slice(0, 10).map((conv) => {
