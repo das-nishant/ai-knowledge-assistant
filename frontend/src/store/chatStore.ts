@@ -57,6 +57,8 @@ interface ChatState extends Composer {
 // Invalidate pending results even when the same conversation is reopened.
 let view = 0;
 let list = 0;
+// Only the newest list request can commit. Overlay renames completed during that request.
+let pendingTitles: Map<number, string> | undefined;
 let session = 0;
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -88,17 +90,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   fetchConversations: async () => {
     const request = ++list;
+    const titles = new Map<number, string>();
+    pendingTitles = titles;
     set({ isLoadingConversations: true, conversationsFailed: false });
     try {
       const convs = await chatService.getConversations();
       if (request !== list) return;
-      set({ conversations: convs.items, conversationCount: convs.total, isLoadingConversations: false });
+      const conversations = convs.items.map(row =>
+        titles.has(row.id) ? { ...row, title: titles.get(row.id)! } : row
+      );
+      set({ conversations, conversationCount: convs.total, isLoadingConversations: false });
     } catch {
       if (request !== list) return;
       set({
         conversationsFailed: true,
         isLoadingConversations: false,
       });
+    } finally {
+      if (pendingTitles === titles) pendingTitles = undefined;
     }
   },
 
@@ -399,6 +408,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       const updated = await chatService.renameConversation(conversationId, title);
       if (request !== session) return;
+      pendingTitles?.set(conversationId, updated.title ?? title);
       set((state) => ({
         conversations: state.conversations.map((c) => (c.id === conversationId ? updated : c)),
         currentTitle: state.currentConversationId === conversationId ? title : state.currentTitle,
@@ -441,6 +451,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   clearAllConversations: () => {
     composers.clear();
     session++;
+    pendingTitles = undefined;
     view++;
     list++;
     set({
