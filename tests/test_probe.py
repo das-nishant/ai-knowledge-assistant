@@ -9,6 +9,7 @@ class ProbeTests(TestCase):
         ready = {"status": "healthy", "database": "connected"}
         for first, second, expected in [
             (live, ready, 0), ({}, ready, 1), (live, {}, 2),
+            (live, dict(ready, railway_storage="unmounted"), 3),
             (live, dict(ready, database="disconnected"), 2), (live, None, 2),
         ]:
             def reply(request):
