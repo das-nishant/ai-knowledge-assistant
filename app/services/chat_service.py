@@ -9,6 +9,7 @@ from langchain_groq import ChatGroq
 from langchain_core.output_parsers import StrOutputParser
 
 from app.core.events import failure
+from app.services.provider_errors import EmptyOutput, provider_error, provider_limit
 from app.services.usage_service import reserve_generation
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.prompts.rag_prompt import rag_prompt
@@ -395,11 +396,6 @@ def _prepare_rag_context(
     return docs, context, sources
 
 
-def _is_rate_limit_error(exc: Exception) -> bool:
-    err_str = str(exc)
-    return "413" in err_str or "rate_limit_exceeded" in err_str or "TPM" in err_str
-
-
 def _run_rag_pipeline(
     message: str,
     history: list,
@@ -420,34 +416,24 @@ def _run_rag_pipeline(
 
     try:
         chain = get_chain()
-        response = chain.invoke(
-            {
-                "history": history,
-                "context": context,
-                "question": message,
-            }
-        )
-    except Exception as e:
-        if _is_rate_limit_error(e):
-            failure("context_retry", e, document_id)
-            context, sources = _build_context(docs, 2000)
-            try:
-                response = chain.invoke(
-                    {
-                        "history": [],
-                        "context": context,
-                        "question": message,
-                    }
-                )
-            except Exception as retry_err:
-                failure("generation_retry_failed", retry_err, document_id)
-                raise HTTPException(503, "Generation limit reached. Please retry later.") from retry_err
-        else:
-            failure("generation_failed", e, document_id)
-            raise HTTPException(503, "Answer generation unavailable. Please retry.") from e
+    except Exception as exc:
+        failure("generation_failed", exc, document_id)
+        raise provider_error(exc) from exc
 
-    if not response or not response.strip():
-        raise HTTPException(503, "Empty answer. Please retry.")
+    for attempt in range(2):
+        try:
+            response = chain.invoke({"history": history, "context": context, "question": message})
+            if not response or not response.strip():
+                raise EmptyOutput()
+            break
+        except Exception as exc:
+            if attempt == 0 and provider_limit(exc):
+                failure("context_retry", exc, document_id)
+                context, sources = _build_context(docs, 2000)
+                history = []
+                continue
+            failure("generation_retry_failed" if attempt else "generation_failed", exc, document_id)
+            raise provider_error(exc) from exc
     return response, sources
 
 
@@ -539,6 +525,11 @@ def _sse_event(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+def _provider_event(exc: Exception) -> str:
+    error = provider_error(exc)
+    return _sse_event({"type": "error", "status": error.status_code, "detail": error.detail})
+
+
 def _stream_rag_events(
     message: str,
     history: list,
@@ -553,52 +544,33 @@ def _stream_rag_events(
         chain = get_chain()
     except Exception as exc:
         failure("stream_initialization_failed", exc, document_id)
-        yield _sse_event({"type": "error", "detail": "Answer generation unavailable. Please retry."})
+        yield _provider_event(exc)
         return
+
     chunks: list[str] = []
-    emitted_any = False
-
-    try:
-        for token in chain.stream({
-            "history": history,
-            "context": context,
-            "question": message,
-        }):
-            if token:
-                emitted_any = True
-                chunks.append(token)
-                yield _sse_event({"type": "token", "content": token})
-    except Exception as e:
-        if not emitted_any and _is_rate_limit_error(e):
-            failure("context_retry", e, document_id)
-            try:
-                reduced_context, sources = _build_context(docs, 2000)
-            except HTTPException as exc:
-                yield _sse_event({"type": "error", "detail": exc.detail})
-                return
-            try:
-                for token in chain.stream({
-                    "history": [],
-                    "context": reduced_context,
-                    "question": message,
-                }):
-                    if token:
-                        emitted_any = True
-                        chunks.append(token)
-                        yield _sse_event({"type": "token", "content": token})
-            except Exception as retry_err:
-                failure("generation_retry_failed", retry_err, document_id)
-                yield _sse_event({"type": "error", "detail": "Generation limit reached. Please retry later."})
-                return
-        else:
-            failure("generation_failed", e, document_id)
-            yield _sse_event({"type": "error", "detail": "Answer generation unavailable. Please retry."})
+    for attempt in range(2):
+        try:
+            for token in chain.stream({"history": history, "context": context, "question": message}):
+                if token:
+                    chunks.append(token)
+                    yield _sse_event({"type": "token", "content": token})
+            full_response = "".join(chunks)
+            if not full_response.strip():
+                raise EmptyOutput()
+            break
+        except Exception as exc:
+            if attempt == 0 and not chunks and provider_limit(exc):
+                failure("context_retry", exc, document_id)
+                try:
+                    context, sources = _build_context(docs, 2000)
+                except HTTPException as err:
+                    yield _sse_event({"type": "error", "status": err.status_code, "detail": err.detail})
+                    return
+                history = []
+                continue
+            failure("generation_retry_failed" if attempt else "generation_failed", exc, document_id)
+            yield _provider_event(exc)
             return
-
-    full_response = "".join(chunks)
-    if not full_response.strip():
-        yield _sse_event({"type": "error", "detail": "Empty answer. Please retry."})
-        return
 
     try:
         done_payload = on_complete(full_response, sources)
