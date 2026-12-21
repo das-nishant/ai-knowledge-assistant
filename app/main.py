@@ -29,8 +29,8 @@ def railway_storage_status():
     mount = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
     if not mount:
         return "missing" if os.getenv("RAILWAY_SERVICE_ID") else "unknown"
-    root = Path(mount).resolve()
     try:
+        root = Path(mount).resolve()
         if not os.path.ismount(root):
             # Linux bind mounts on the same filesystem can fail is_mount().
             mounts = Path("/proc/self/mountinfo")
@@ -71,7 +71,6 @@ async def _maintenance_loop(scan):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await anyio.to_thread.run_sync(_init_database)
-    app.state.railway_storage = railway_storage_status()
     async with anyio.create_task_group() as tasks:
         tasks.start_soon(_maintenance_loop, retry_pending_deletions)
         if engine.dialect.name == "postgresql":
@@ -160,6 +159,12 @@ def health(response: Response, db: Session = Depends(get_db)):
         overall = "degraded"
         response.status_code = 503
 
+    # Recheck on each probe so a lost or restored mount is seen without restart.
+    storage = railway_storage_status()
+    if storage not in {"unknown", "configured"}:
+        overall = "degraded"
+        response.status_code = 503
+
     return {
         "status": overall,
         "database": db_status,
@@ -167,6 +172,6 @@ def health(response: Response, db: Session = Depends(get_db)):
         "rag_engine": "unverified" if GROQ_API_KEY else "unconfigured",
         "embedding_model": embeddings.model_status(),
         "llm": "configured" if GROQ_API_KEY else "unconfigured",
-        "railway_storage": getattr(app.state, "railway_storage", "unknown"),
+        "railway_storage": storage,
         "vector_database": "unchecked",
     }

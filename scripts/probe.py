@@ -1,7 +1,7 @@
 """Run python -m scripts.probe https://api.example.com from a scheduled monitor.
 
 Alert on repeated nonzero exits. Exit 1 means liveness failed, 2 means the
-database or readiness response failed. No requests are made to AI providers.
+database or readiness response failed. Exit 3 means storage failed. No requests are made to AI providers.
 """
 import argparse
 import sys
@@ -16,8 +16,10 @@ def check(client):
     ]:
         try:
             response = client.get(path)
-            response.raise_for_status()
             body = response.json()
+            if code == 2 and isinstance(body, dict) and body.get("railway_storage", "unknown") not in ("unknown", "configured"):
+                return 3
+            response.raise_for_status()
             if not isinstance(body, dict) or not fields.items() <= body.items():
                 return code
         except (httpx.HTTPError, ValueError):
@@ -31,7 +33,7 @@ def main():
     args = parser.parse_args()
     with httpx.Client(base_url=args.base_url, timeout=5) as client:
         result = check(client)
-    print(["ready", "liveness failed", "readiness failed"][result])
+    print(["ready", "liveness failed", "readiness failed", "storage failed"][result])
     sys.exit(result)
 
 

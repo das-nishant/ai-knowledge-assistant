@@ -19,3 +19,14 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(main_app.health(response, db)["status"], "degraded")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(main_app.live()["status"], "alive")
+
+    def test_storage_loss_and_recovery_without_restart(self):
+        with patch.object(main_app, "railway_storage_status", side_effect=[
+            "configured", "unmounted", "unwritable", "missing", "outside_volume", "configured"
+        ]):
+            for expected in [200, 503, 503, 503, 503, 200]:
+                response = Response()
+                result = main_app.health(response, MagicMock())
+                self.assertEqual(response.status_code, expected)
+                self.assertEqual(result["status"], "healthy" if expected == 200 else "degraded")
+                self.assertEqual(main_app.live()["status"], "alive")
