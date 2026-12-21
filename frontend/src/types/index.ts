@@ -48,6 +48,8 @@ export interface Conversation {
 }
 
 export interface ConversationDetail {
+  scope_document_id?: number | null;
+  scope_folder?: string | null;
   id: number;
   title: string;
   share_token?: string | null;

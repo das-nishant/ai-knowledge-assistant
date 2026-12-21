@@ -35,7 +35,11 @@ def conversations_query(db: Session, user_id: int, search: str | None = None):
     return query.order_by(Conversation.updated_at.desc(), Conversation.id.desc())
 
 
-def touch_conversation(db: Session, conversation: Conversation) -> Conversation:
+def touch_conversation(
+    db: Session, conversation: Conversation, *, document_id: int | None, folder: str | None
+) -> Conversation:
+    conversation.scope_document_id = document_id
+    conversation.scope_folder = folder.strip() if folder else None
     conversation.updated_at = datetime.now(timezone.utc)
     db.flush()
     return conversation

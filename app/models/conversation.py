@@ -17,6 +17,9 @@ class Conversation(Base):
     title = Column(String, nullable=True, default="New Conversation")
     share_token = Column(String, unique=True, index=True, nullable=True)
     share_snapshot = Column(JSON(none_as_null=True), nullable=True)
+    # Preserve a missing selection so deletion cannot silently widen retrieval.
+    scope_document_id = Column(Integer, nullable=True)
+    scope_folder = Column(String(60), nullable=True)
 
     created_at = Column(
         DateTime(timezone=True),

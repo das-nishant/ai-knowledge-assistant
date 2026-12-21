@@ -58,6 +58,8 @@ class ConversationResponse(BaseModel):
 
 
 class ConversationDetailResponse(BaseModel):
+    scope_document_id: int | None = None
+    scope_folder: str | None = None
     id: int
     title: str | None = None
     share_token: str | None = None
