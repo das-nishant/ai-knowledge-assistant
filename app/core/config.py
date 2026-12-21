@@ -50,3 +50,10 @@ SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD")
 SMTP_FROM = os.getenv("SMTP_FROM") or SMTP_USER or "noreply@ai-knowledge-assistant.local"
+
+# Opt in only after configuring a working delivery path.
+REQUIRE_VERIFIED_EMAIL = os.getenv("REQUIRE_VERIFIED_EMAIL", "0").strip().lower() in {"1", "true", "yes", "on"}
+if REQUIRE_VERIFIED_EMAIL and not SMTP_HOST and not (
+    ENVIRONMENT in {"development", "test"} and os.getenv("SHOW_DEV_EMAIL_LINKS") == "1"
+):
+    raise RuntimeError("REQUIRE_VERIFIED_EMAIL needs SMTP_HOST or isolated local email previews.")

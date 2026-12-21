@@ -1,4 +1,5 @@
 import secrets
+from app.api.deps import get_ai_user
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -65,7 +66,7 @@ def _format_preview(text: str | None) -> str | None:
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     request: ChatRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     enforce_query_quota(db, current_user.id)
@@ -89,7 +90,7 @@ def chat(
 @router.post("/chat/stream")
 def chat_stream(
     request: ChatRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     enforce_query_quota(db, current_user.id)
@@ -116,7 +117,7 @@ def chat_stream(
 def regenerate_conversation_reply(
     conversation_id: int,
     body: RegenerateRequest | None = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     enforce_query_quota(db, current_user.id)
@@ -152,7 +153,7 @@ def regenerate_conversation_reply(
 def regenerate_conversation_reply_stream(
     conversation_id: int,
     body: RegenerateRequest | None = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
     enforce_query_quota(db, current_user.id)

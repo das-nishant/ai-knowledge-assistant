@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import REQUIRE_VERIFIED_EMAIL
 from app.core.security import decode_access_token
 from app.repositories.user_repository import get_user_by_id
 from app.models.user import User
@@ -49,4 +50,10 @@ def get_current_user(
     # Existing tokens predate the claim and remain valid until the first rotation.
     if payload.get("version", 0) != user.session_version:
         raise HTTPException(401, "Session expired", headers={"WWW-Authenticate": "Bearer"})
+    return user
+
+
+def get_ai_user(user: User = Depends(get_current_user)) -> User:
+    if REQUIRE_VERIFIED_EMAIL and not user.is_verified:
+        raise HTTPException(403, "Verify your email in Settings before using AI or adding documents.")
     return user
