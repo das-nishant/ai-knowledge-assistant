@@ -184,9 +184,10 @@ def rerank_with_rrf(
 
 
 # Keep extraction and topic matching consistent. "p. 5" is a page, "p53" a possible topic.
-PAGE_SPAN = r"\d+\b(?:\s*(?:[-–—]|to|through)\s*\d+\b)?"
+_PAGE_NUMBER = r"(?:#\s*)?\d+\b"
+PAGE_SPAN = rf"{_PAGE_NUMBER}(?:\s*(?:[-–—]|to|through)\s*{_PAGE_NUMBER})?"
 PAGE_REFERENCE = re.compile(
-    rf"\b(?:pages?|p\.|p(?=\s))\s*(?:number\s*)?"
+    rf"\b(?:pages?|pgs?\.?|pp\.?|p\.|p(?=[\s#]))\s*(?:(?:number|no\.?)\s*)?"
     rf"({PAGE_SPAN}(?:\s*(?:,\s*(?:and\s+)?|and\s+|&)\s*{PAGE_SPAN})*)",
     re.IGNORECASE,
 )

@@ -17,6 +17,8 @@ class RequestedPages(unittest.TestCase):
              patch.object(service, "get_chain") as chain:
             seed()
             for question in ("Explain page 99", "What is the orchard project code on page 99?",
+                             "What is the orchard project code on page #99?",
+                             "What is the orchard project code on pg. 99?",
                              "Summarize pages 1 and 99"):
                 with self.assertRaises(HTTPException) as error:
                     service._run_rag_pipeline(question, [], 1, 1)
@@ -33,7 +35,11 @@ class RequestedPages(unittest.TestCase):
     def test_lists_and_ranges(self):
         extract = test_api.chat_service.extract_target_pages
         self.assertEqual(extract("Pages 2, 4 and 6–8"), [2, 4, 6, 7, 8])
-        self.assertEqual(extract("Explain p53"), [])
+        for notation in ("page #2", "Pg. 2", "page no. 2", "p#2", "PG 2"):
+            self.assertEqual(extract(notation), [2])
+            self.assertTrue(test_api.chat_service._is_overview_query("Summarize " + notation))
+        self.assertEqual(extract("pp. #2–#4, #6 and #8"), [2, 3, 4, 6, 8])
+        self.assertEqual(extract("Explain p53 and issue #99"), [])
         for question in ("page 0", "pages 5-2"):
             with self.assertRaises(HTTPException):
                 extract(question)
