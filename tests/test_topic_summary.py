@@ -12,10 +12,12 @@ from scripts.check_rag import seed, vectorstore
 class TopicSummaries(unittest.TestCase):
     def test_topic_cannot_enable_unfiltered_overview(self):
         classify = test_api.chat_service._is_overview_query
-        for question in ("Summarize the population of Saturn", "Overview of lunar geology",
+        for question in ("Executive summary of the report on Saturn", "Summarize executive compensation",
+                         "Summarize the population of Saturn", "Overview of lunar geology",
                          "What are the key takeaways about Saturn on page 1?", "Summary of 東京"):
             self.assertFalse(classify(question), question)
-        for question in ("Summarize", "Give me a brief overview of this PDF.",
+        for question in ("Summarize the entire report", "Give me an executive summary",
+                         "Prepare a one-page summary of this paper", "Summarize", "Give me a brief overview of this PDF.",
                          "Summarize the core topics in my uploaded documents.",
                          "What are the key takeaways from page 1?", "Explain concepts mentioned in the PDF.",
                          "Summarize pages 2 through 5"):
@@ -36,5 +38,8 @@ class TopicSummaries(unittest.TestCase):
             chain.assert_not_called()
             _, _, sources = service._prepare_rag_context("Summarize the orchard project code", [], 1, 1)
             self.assertIn("LIME-734", sources[0]["content"])
-            _, _, sources = service._prepare_rag_context("Summarize this PDF", [], 1, 1)
-            self.assertEqual({s["page"] for s in sources}, {1, 2})
+            for overview in ("Summarize this PDF", "Summarize the entire report",
+                             "Give me an executive summary"):
+                with self.subTest(overview=overview):
+                    _, _, sources = service._prepare_rag_context(overview, [], 1, 1)
+                    self.assertEqual({s["page"] for s in sources}, {1, 2})

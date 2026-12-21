@@ -119,6 +119,10 @@ def _is_overview_query(query: str) -> bool:
     if not re.search(r"\b(?:summari[sz]e|summary|overview|topics|takeaways|concepts|details|"
                      r"everything|covered|contents|about|action items)\b", text):
         return False
+    # Treat common output formats as a summary only as complete phrases.
+    # "Executive compensation" and other subjects still require evidence.
+    text = re.sub(r"\b(?:executive|one[- ]page|bullet[- ]point|high[- ]level) (summary|overview)\b",
+                  r"\1", text)
     # Match the entire request. Any remaining subject words require evidence.
     generic = {
         "a", "an", "the", "my", "our", "this", "these", "all", "each", "every", "whole", "entire",
@@ -128,6 +132,8 @@ def _is_overview_query(query: str) -> bool:
         "topics", "takeaways", "concepts", "details", "everything", "table", "contents", "action", "items",
         "in", "of", "on", "for", "from", "and", "uploaded", "selected", "attached", "document", "documents",
         "file", "files", "pdf", "pdfs", "page", "text", "material", "it",
+        "report", "reports", "article", "articles", "paper", "papers", "book", "books",
+        "create", "generate", "prepare", "produce", "make", "as",
     }
     return all(word in generic for word in re.findall(r"\w+", text))
 
