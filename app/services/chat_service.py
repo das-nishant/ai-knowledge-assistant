@@ -97,17 +97,38 @@ def extract_target_page(query: str) -> int | None:
     return pages[0] if pages else None
 
 
+# These controls request a whole-library operation. A topic appended to a
+# template must still go through relevance filtering.
+_QUICK_OVERVIEWS = {
+    "provide a clear, structured summary of the key topics, main findings, and conclusions from the selected document(s)",
+    "create a 5-question multiple-choice quiz based on the selected document(s) to test my understanding, "
+    "with the answer key at the bottom",
+    "extract all action items, tasks, deadlines, and key dates mentioned in the selected document(s) as a structured checklist",
+    "explain the core concepts in the selected document(s) in simple, beginner-friendly language with clear examples",
+}
+
+
 def _is_overview_query(query: str) -> bool:
-    lowered = query.lower()
-    overview_markers = (
-        "5-question multiple-choice quiz", "extract all action items", "explain the core concepts",
-        "summarize", "summary", "overview", "what is this document about",
-        "what is the pdf about", "main topics", "key takeaways", "table of contents",
-        "explain concepts", "concepts mentioned", "key concepts", "all concepts",
-        "all details", "every detail", "full details", "all topics",
-        "explain everything", "what is covered", "topics covered",
-    )
-    return any(marker in lowered for marker in overview_markers)
+    """Only skip relevance checks for an overview with no specific subject."""
+    text = " ".join(query.casefold().split()).strip(" .?!")
+    if text in _QUICK_OVERVIEWS:
+        return True
+    text = re.sub(r"\b(?:pages?|p\.)\s*(?:number\s*)?\d+"
+                  r"(?:\s*(?:[-–—,&]|to|through|and)\s*\d+)*\b", "page", text)
+    if not re.search(r"\b(?:summari[sz]e|summary|overview|topics|takeaways|concepts|details|"
+                     r"everything|covered|contents|about|action items)\b", text):
+        return False
+    # Match the entire request. Any remaining subject words require evidence.
+    generic = {
+        "a", "an", "the", "my", "our", "this", "these", "all", "each", "every", "whole", "entire",
+        "please", "can", "could", "you", "give", "me", "provide", "write", "show", "list", "explain",
+        "short", "brief", "detailed", "concise", "full", "general", "main", "key", "core", "high", "level",
+        "summarize", "summarise", "summary", "overview", "what", "is", "are", "about", "covered", "mentioned",
+        "topics", "takeaways", "concepts", "details", "everything", "table", "contents", "action", "items",
+        "in", "of", "on", "for", "from", "and", "uploaded", "selected", "attached", "document", "documents",
+        "file", "files", "pdf", "pdfs", "page", "text", "material", "it",
+    }
+    return all(word in generic for word in re.findall(r"\w+", text))
 
 
 def _is_comparative_or_multipart(query: str) -> bool:
@@ -324,7 +345,11 @@ def _prepare_rag_context(
     search_queries = plan_search_queries(message, history)
     primary_query = search_queries[0]
 
-    is_overview = _is_overview_query(primary_query)
+    is_overview = _is_overview_query(message) and _is_overview_query(primary_query)
+    if not is_overview and _is_overview_query(primary_query):
+        # A query rewrite must not erase a topic supplied by the user.
+        search_queries = [message]
+        primary_query = message
     top_k = 10 if is_overview else 6
     ranked_lists = [
         retrieve_documents(
