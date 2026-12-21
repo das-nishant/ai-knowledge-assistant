@@ -18,7 +18,7 @@ interface DocumentState {
   fetchStats: () => Promise<void>;
   uploadDocument: (file: File, folder?: string | null) => Promise<Document | null>;
   ingestUrl: (url: string, folder?: string | null) => Promise<Document | null>;
-  updateDocumentFolder: (documentId: number, folder: string | null) => Promise<void>;
+  updateDocumentFolder: (documentId: number, folder: string | null) => Promise<boolean>;
   deleteDocument: (documentId: number) => Promise<boolean>;
   reindexDocument: (documentId: number) => Promise<boolean>;
 }
@@ -168,17 +168,21 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
 
     updateDocumentFolder: async (documentId: number, folder: string | null) => {
       const owner = session;
+      set({ error: null });
       try {
         const updated = await documentService.updateFolder(documentId, folder);
-        if (owner !== session) return;
+        if (owner !== session) return false;
         set((state) => ({
           documents: state.documents.map((d) => (d.id === documentId ? updated : d)),
         }));
+        return true;
       } catch (err: any) {
-        if (owner !== session) return;
+        if (owner !== session) return false;
         set({
-          error: err.response?.data?.detail || 'Failed to update folder',
+          error: typeof err.response?.data?.detail === 'string'
+            ? err.response.data.detail : 'Failed to update folder',
         });
+        return false;
       }
     },
 
