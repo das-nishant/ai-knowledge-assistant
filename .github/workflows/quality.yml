@@ -53,6 +53,11 @@ jobs:
       - run: venv/bin/python -m unittest discover -s tests -p postgres_smoke.py -v
         env:
           DATABASE_URL: postgresql://postgres:ephemeral_ci_only@localhost:5432/assistant_test
+      - name: Check concurrent ingestion and streaming with synthetic accounts
+        run: venv/bin/python -m scripts.check_load --users 2 --rounds 2
+        timeout-minutes: 4
+        env:
+          LOAD_TEST_DATABASE_URL: postgresql://postgres:ephemeral_ci_only@localhost:5432/assistant_test
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
