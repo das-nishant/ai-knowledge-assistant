@@ -11,6 +11,7 @@ class Document(Base):
     __table_args__ = (
         Index("ix_documents_user_uploaded", "user_id", "uploaded_at", "id"),
         Index("ix_documents_user_status", "user_id", "status"),
+        {"sqlite_autoincrement": True},
     )
 
     id = Column(Integer, primary_key=True, index=True)
