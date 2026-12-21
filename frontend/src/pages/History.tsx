@@ -83,6 +83,14 @@ export const History: React.FC = () => {
   const [renameError, setRenameError] = useState<string | null>(null);
   const [savingTitle, setSavingTitle] = useState(false);
 
+  // Deletion, filtering and pagination can remove the editor without a cancel event.
+  useEffect(() => {
+    if (editingId === null || savingTitle || filteredConversations.some(row => row.id === editingId)) return;
+    setEditingId(null);
+    setEditTitle('');
+    setRenameError(null);
+  }, [editingId, filteredConversations, savingTitle]);
+
   const handleSaveRename = async (id: number) => {
     if (savingTitle) return;
     if (!editTitle.trim()) {
