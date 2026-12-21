@@ -29,6 +29,7 @@ export const History: React.FC = () => {
     startNewChat,
     renameConversation,
     deleteConversation,
+    deletionErrors,
     clearAllConversations,
   } = useChatStore();
 
@@ -236,6 +237,14 @@ export const History: React.FC = () => {
                   </div>
                 </div>
 
+                {deletionErrors[conv.id] && (
+                  <div role="alert" className="text-sm text-red-600 dark:text-red-400">
+                    {deletionErrors[conv.id]}
+                    <button className="ml-2 underline" onClick={() => deleteConversation(conv.id)}>
+                      Retry deletion
+                    </button>
+                  </div>
+                )}
                 <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
                   {conv.last_message_preview || 'No messages in this chat.'}
                 </p>

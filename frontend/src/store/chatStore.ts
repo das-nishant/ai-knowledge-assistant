@@ -35,6 +35,7 @@ interface ChatState extends Composer {
   isSending: boolean;
   error: string | null;
   failedPrompt: string | null;
+  deletionErrors: Record<number, string>;
 
   changeSharing: (enabled: boolean) => Promise<boolean>;
   clearError: () => void;
@@ -73,6 +74,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   failedPrompt: null,
   error: null,
 
+  deletionErrors: {},
   clearError: () => set({ failedPrompt: null, error: null }),
 
   setSelectedDocumentId: (docId: number | null) =>
@@ -403,6 +405,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   deleteConversation: async (conversationId: number) => {
     const request = session;
     try {
+      set((state) => {
+        const deletionErrors = { ...state.deletionErrors };
+        delete deletionErrors[conversationId];
+        return { deletionErrors };
+      });
       await chatService.deleteConversation(conversationId);
       if (request !== session) return;
       if (get().currentConversationId === conversationId) get().startNewChat();
@@ -415,7 +422,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }));
     } catch (err: any) {
       if (request !== session) return;
-      set({ error: err.response?.data?.detail || 'Failed to delete conversation' });
+      const detail = err.response?.data?.detail;
+      const error = typeof detail === 'string' && detail ? detail : 'Failed to delete conversation';
+      set((state) => ({ deletionErrors: { ...state.deletionErrors, [conversationId]: error } }));
     }
   },
 
@@ -426,6 +435,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     list++;
     set({
       ...blankComposer,
+      deletionErrors: {},
       conversationCount: 0, hasOlder: false,
       conversations: [],
       isLoadingConversations: false,

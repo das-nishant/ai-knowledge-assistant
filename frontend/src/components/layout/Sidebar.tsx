@@ -28,6 +28,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
     selectConversation,
     startNewChat,
     deleteConversation,
+    deletionErrors,
   } = useChatStore();
 
   useEffect(() => {
@@ -131,7 +132,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                 >
                   <div className="flex items-center gap-2 truncate pr-6">
                     <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                    <span className="truncate">{conv.title || 'New Conversation'}</span>
+                    <div className="min-w-0">
+                      <div className="truncate">{conv.title || "New Conversation"}</div>
+                      {deletionErrors[conv.id] && (
+                        <div className="whitespace-normal text-red-600 dark:text-red-400">{deletionErrors[conv.id]}</div>
+                      )}
+                    </div>
                   </div>
 
                   <button
