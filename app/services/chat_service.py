@@ -242,7 +242,7 @@ def _fetch_page_docs(
         return collected if _is_overview_query(query) else relevant_passages(query, collected, vectorstore)
     except Exception as e:
         failure("page_search_failed", e, document_id if isinstance(document_id, int) else None)
-        return []
+        raise HTTPException(503, "Page retrieval unavailable. Please retry.") from e
 
 
 def _clean_source_snippet(text: str, max_len: int = 900) -> str:
@@ -392,13 +392,20 @@ def _prepare_rag_context(
 
     if target_pages and scope != []:
         k_per_page = 1 if len(target_pages) >= 5 else (2 if len(target_pages) > 1 else 4)
-        page_specific_docs = _fetch_page_docs(
-            query=message,
-            pages=target_pages,
-            user_id=user_id,
-            document_id=scope,
-            k_per_page=k_per_page,
-        )
+        try:
+            page_specific_docs = _fetch_page_docs(
+                query=message,
+                pages=target_pages,
+                user_id=user_id,
+                document_id=scope,
+                k_per_page=k_per_page,
+            )
+        except HTTPException as exc:
+            # Automatic overview sampling is optional when semantic retrieval
+            # already produced evidence. Explicit page lookups are required.
+            if requested_pages or not docs or exc.status_code != 503:
+                raise
+            page_specific_docs = []
         if page_specific_docs:
             # Prioritize requested pages even when semantic search returned them last.
             # _build_context deduplicates by full chunk identity within the budget.
