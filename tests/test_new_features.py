@@ -36,12 +36,15 @@ class NewFeaturesTests(unittest.TestCase):
             chain.return_value.stream.side_effect = lambda *_: iter(["Updated"])
             result = self.client.post("/chat", headers=headers,
                                       json={"message": "Explain neurons", "document_id": doc_id})
-            path = "/conversations/" + str(result.json()["conversation_id"])
+            followup = {"conversation_id": result.json()["conversation_id"], "message": "Explain further"}
+            path = "/conversations/" + str(followup["conversation_id"])
 
             def check(document, folder):
                 detail = self.client.get(path, headers=headers).json()
                 self.assertEqual((detail["scope_document_id"], detail["scope_folder"]), (document, folder))
 
+            check(doc_id, None)
+            self.assertEqual(self.client.post("/chat", headers=headers, json=followup).status_code, 200)
             check(doc_id, None)
             self.assertEqual(self.client.post(path + "/regenerate", headers=headers).status_code, 200)
             check(doc_id, None)
@@ -51,6 +54,13 @@ class NewFeaturesTests(unittest.TestCase):
             check(None, "Notes")
             self.client.post(path + "/regenerate/stream", headers=headers, json={})
             check(None, "Notes")
+            stream = self.client.post("/chat/stream", headers=headers, json=followup)
+            self.assertIn('"type": "done"', stream.text)
+            check(None, "Notes")
+            self.client.post("/chat", headers=headers, json={**followup, "document_id": doc_id})
+            check(doc_id, None)
+            self.client.post("/chat/stream", headers=headers, json={**followup, "document_id": None})
+            check(None, None)
             self.client.post(path + "/regenerate", headers=headers, json={"folder": None})
             check(None, None)
 

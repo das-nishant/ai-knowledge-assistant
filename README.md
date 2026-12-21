@@ -265,6 +265,7 @@ history before retrying. Check the HTTP status before reading the stream.
 ### Sharing and data handling
 
 Migration 0009 saves the document or folder used for the last successful chat turn, including regeneration. Reopening a conversation restores that selection. Earlier conversations have no saved filter until their next successful turn.
+Follow-ups to `/chat` and `/chat/stream` inherit the saved filter when both `document_id` and `folder` are omitted. Providing either field replaces the selection, including an explicit null to clear it.
 Both regeneration endpoints reuse that filter when the body is omitted or empty. Send `{"document_id": null, "folder": null}` to explicitly search all documents.
 
 On versions before migration 0008, shared links show future messages too.

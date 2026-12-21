@@ -533,11 +533,15 @@ def generate_response(
     conversation_id: int | None = None,
     document_id: int | None = None,
     folder: str | None = None,
+    *, use_saved_scope: bool = False,
 ):
     recent = []
     if conversation_id is not None:
-        if not get_conversation(db, conversation_id, user_id):
+        conversation = get_conversation(db, conversation_id, user_id)
+        if not conversation:
             raise HTTPException(404, "Conversation not found")
+        if use_saved_scope:
+            document_id, folder = conversation.scope_document_id, conversation.scope_folder
         recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES).all()
     latest_id = recent[0].id if recent else None
     history = _build_history(recent[::-1])
@@ -670,12 +674,16 @@ def stream_response(
     conversation_id: int | None = None,
     document_id: int | None = None,
     folder: str | None = None,
+    *, use_saved_scope: bool = False,
 ) -> Iterator[str]:
     """Stream RAG tokens as Server-Sent Events and persist the completed turn."""
     recent = []
     if conversation_id is not None:
-        if not get_conversation(db, conversation_id, user_id):
+        conversation = get_conversation(db, conversation_id, user_id)
+        if not conversation:
             raise HTTPException(404, "Conversation not found")
+        if use_saved_scope:
+            document_id, folder = conversation.scope_document_id, conversation.scope_folder
         recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES).all()
     latest_id = recent[0].id if recent else None
     history = _build_history(recent[::-1])
