@@ -33,7 +33,7 @@ class NewFeaturesTests(unittest.TestCase):
              patch("app.services.chat_service.get_chain") as chain, \
              patch("app.services.chat_service.generate_title", return_value="Neurons"):
             chain.return_value.invoke.return_value = "Answer"
-            chain.return_value.stream.return_value = iter(["Updated"])
+            chain.return_value.stream.side_effect = lambda *_: iter(["Updated"])
             result = self.client.post("/chat", headers=headers,
                                       json={"message": "Explain neurons", "document_id": doc_id})
             path = "/conversations/" + str(result.json()["conversation_id"])
@@ -43,11 +43,15 @@ class NewFeaturesTests(unittest.TestCase):
                 self.assertEqual((detail["scope_document_id"], detail["scope_folder"]), (document, folder))
 
             check(doc_id, None)
+            self.assertEqual(self.client.post(path + "/regenerate", headers=headers).status_code, 200)
+            check(doc_id, None)
             self.client.post(path + "/regenerate", headers=headers, json={"folder": "Missing"})
             check(doc_id, None)
             self.client.post(path + "/regenerate/stream", headers=headers, json={"folder": "Notes"})
             check(None, "Notes")
-            self.client.post(path + "/regenerate", headers=headers, json={})
+            self.client.post(path + "/regenerate/stream", headers=headers, json={})
+            check(None, "Notes")
+            self.client.post(path + "/regenerate", headers=headers, json={"folder": None})
             check(None, None)
 
     def setUp(self):

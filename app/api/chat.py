@@ -128,6 +128,7 @@ def regenerate_conversation_reply(
             conversation_id=conversation_id,
             document_id=body.document_id if body else None,
             folder=body.folder if body else None,
+            use_saved_scope=body is None or not body.model_fields_set,
         )
     except ValueError as e:
         raise HTTPException(
@@ -164,6 +165,7 @@ def regenerate_conversation_reply_stream(
             conversation_id=conversation_id,
             document_id=body.document_id if body else None,
             folder=body.folder if body else None,
+            use_saved_scope=body is None or not body.model_fields_set,
         )
     except ValueError as e:
         raise HTTPException(

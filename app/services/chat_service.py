@@ -567,9 +567,13 @@ def regenerate_last_response(
     conversation_id: int,
     document_id: int | None = None,
     folder: str | None = None,
+    *, use_saved_scope: bool = False,
 ):
-    if not get_conversation(db, conversation_id, user_id):
+    conversation = get_conversation(db, conversation_id, user_id)
+    if not conversation:
         return None
+    if use_saved_scope:
+        document_id, folder = conversation.scope_document_id, conversation.scope_folder
     recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES + 2).all()
     prompt_idx = next((i for i, msg in enumerate(recent) if msg.role == "user"), None)
     if prompt_idx is None:
@@ -719,10 +723,14 @@ def stream_regenerate_last_response(
     conversation_id: int,
     document_id: int | None = None,
     folder: str | None = None,
+    *, use_saved_scope: bool = False,
 ) -> Iterator[str] | None:
     """Stream regenerated reply as SSE and replace the previous assistant answer atomically."""
-    if not get_conversation(db, conversation_id, user_id):
+    conversation = get_conversation(db, conversation_id, user_id)
+    if not conversation:
         return None
+    if use_saved_scope:
+        document_id, folder = conversation.scope_document_id, conversation.scope_folder
     recent = messages_query(db, conversation_id).limit(MAX_HISTORY_MESSAGES + 2).all()
     prompt_idx = next((i for i, msg in enumerate(recent) if msg.role == "user"), None)
     if prompt_idx is None:
