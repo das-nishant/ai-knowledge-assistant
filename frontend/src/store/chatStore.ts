@@ -144,7 +144,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set({
         searchMatch: missing ? null : messageId ?? null,
         error: missing ? 'This message is no longer available.' : null,
-        currentTitle: detail.title,
+        // Selection clears the title. A non-null value was confirmed during this load.
+        currentTitle: get().currentTitle ?? detail.title,
         ...(get().scopeEdited || composers.has(conversationId) ? {} : {
           selectedDocumentId: detail.scope_document_id ?? null,
           selectedFolder: detail.scope_folder ?? null,
@@ -411,7 +412,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       pendingTitles?.set(conversationId, updated.title ?? title);
       set((state) => ({
         conversations: state.conversations.map((c) => (c.id === conversationId ? updated : c)),
-        currentTitle: state.currentConversationId === conversationId ? title : state.currentTitle,
+        currentTitle: state.currentConversationId === conversationId ? (updated.title ?? title) : state.currentTitle,
       }));
     } catch (err: any) {
       if (request !== session) return;

@@ -21,3 +21,19 @@ it('keeps a completed rename but accepts other rows and future refreshes', async
   await state().fetchConversations();
   expect(state().conversations[0].title).toBe('Later');
 });
+
+it('keeps the confirmed title when an older detail request delivers messages', async () => {
+  const state = useChatStore.getState;
+  state().clearAllConversations();
+  const pending = Promise.withResolvers<any>();
+  const detail = vi.spyOn(chatService, 'getConversationDetail').mockReturnValueOnce(pending.promise);
+  vi.spyOn(chatService, 'renameConversation').mockResolvedValue({ id: 7, title: 'Confirmed' } as any);
+  const loading = state().selectConversation(7);
+  await state().renameConversation(7, 'Confirmed');
+  pending.resolve({ title: 'Old', messages: [{ id: 1 }], total: 1 });
+  await loading;
+  expect(state()).toMatchObject({ currentTitle: 'Confirmed', messages: [{ id: 1 }], isLoadingMessages: false });
+  detail.mockResolvedValueOnce({ title: 'Fresh', messages: [], total: 0 } as any);
+  await state().selectConversation(7);
+  expect(state().currentTitle).toBe('Fresh');
+});
