@@ -47,7 +47,7 @@ interface ChatState extends Composer {
   startNewChat: () => void;
   sendMessage: (prompt: string) => Promise<boolean | undefined>;
   regenerateLastMessage: () => Promise<void>;
-  renameConversation: (conversationId: number, title: string) => Promise<void>;
+  renameConversation: (conversationId: number, title: string) => Promise<string | undefined>;
   deleteConversation: (conversationId: number) => Promise<void>;
   clearAllConversations: () => void;
 }
@@ -398,7 +398,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }));
     } catch (err: any) {
       if (request !== session) return;
-      set({ error: err.response?.data?.detail || 'Failed to rename conversation' });
+      const detail = err.response?.data?.detail;
+      const error = typeof detail === 'string' && detail ? detail : 'Failed to rename conversation';
+      set({ error });
+      return error;
     }
   },
 
