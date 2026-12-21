@@ -393,6 +393,12 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(sum_res.status_code, 200, sum_res.text)
         self.assertIn("Compact summary ok.", sum_res.json()["summary"])
         self.assertEqual(fake_llm.invoke.call_count, 2)
+        self.assertEqual(self.client.get("/auth/usage", headers=headers).json()["queries_today"], 1)
+        with patch("app.services.usage_service.USER_DAILY_QUERY_LIMIT", 1), \
+             patch("app.api.document.extract_summary_sample") as extract:
+            self.assertEqual(self.client.post(f"/documents/{doc_id}/summary", headers=headers).status_code, 429)
+            self.assertEqual(self.client.post("/chat", json={"message": "Hello"}, headers=headers).status_code, 429)
+            extract.assert_not_called()
 
 
 class RagHelperTests(unittest.TestCase):
