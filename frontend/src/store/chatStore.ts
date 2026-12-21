@@ -30,6 +30,7 @@ interface ChatState extends Composer {
   currentShareToken: string | null;
   messages: Message[];
   setInputPrompt: (value: string) => void;
+  conversationsFailed: boolean;
   isLoadingConversations: boolean;
   isLoadingMessages: boolean;
   isSending: boolean;
@@ -68,6 +69,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   ...blankComposer,
   setInputPrompt: (inputPrompt) => set({ inputPrompt }),
+  conversationsFailed: false,
   isLoadingConversations: false,
   isLoadingMessages: false,
   isSending: false,
@@ -85,7 +87,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   fetchConversations: async () => {
     const request = ++list;
-    set({ isLoadingConversations: true });
+    set({ isLoadingConversations: true, conversationsFailed: false });
     try {
       const convs = await chatService.getConversations();
       if (request !== list) return;
@@ -93,6 +95,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch (err: any) {
       if (request !== list) return;
       set({
+        conversationsFailed: true,
         error: err.response?.data?.detail || 'Failed to load conversations',
         isLoadingConversations: false,
       });
@@ -445,6 +448,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       deletionErrors: {},
       conversationCount: 0, hasOlder: false,
       conversations: [],
+      conversationsFailed: false,
       isLoadingConversations: false,
       messages: [],
       isLoadingMessages: false,

@@ -21,18 +21,36 @@ import {
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { documents, stats, fetchDocuments, fetchStats, uploadDocument, isUploading } = useDocumentStore();
-  const { conversations, conversationCount, fetchConversations, startNewChat, selectConversation } = useChatStore();
+  const { documents, stats, statsFailed, listFailed, isLoading, fetchDocuments, fetchStats, uploadDocument, isUploading } = useDocumentStore();
+  const { conversations, conversationsFailed, isLoadingConversations, conversationCount, fetchConversations, startNewChat, selectConversation } = useChatStore();
 
   const [dragActive, setDragActive] = useState(false);
   const [usage, setUsage] = useState<UserUsage | null>(null);
 
+  const [refresh, setRefresh] = useState(0);
+  const [usageFailed, setUsageFailed] = useState(false);
+  const [initializing, setInitializing] = useState(true);
+  const unavailable = listFailed || conversationsFailed || statsFailed || usageFailed;
+
   useEffect(() => {
+    let active = true;
+    setInitializing(false);
     fetchDocuments();
     fetchStats();
     fetchConversations();
-    authService.getUsage().then(setUsage).catch(() => {});
-  }, [fetchDocuments, fetchStats, fetchConversations]);
+    authService.getUsage().then(value => {
+      if (active) {
+        setUsage(value);
+        setUsageFailed(false);
+      }
+    }).catch(() => {
+      if (active) {
+        setUsage(null);
+        setUsageFailed(true);
+      }
+    });
+    return () => { active = false; };
+  }, [fetchDocuments, fetchStats, fetchConversations, refresh]);
 
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -104,14 +122,21 @@ export const Dashboard: React.FC = () => {
         </div>
       </div>
 
+      {unavailable && (
+        <div role="alert" className="rounded-xl border border-amber-500 p-4 text-sm">
+          Some dashboard data is unavailable.
+          <button className="ml-2 underline" onClick={() => setRefresh(value => value + 1)}>Retry dashboard</button>
+        </div>
+      )}
+
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="glass-panel p-5 rounded-xl border border-slate-200 dark:border-white/10 flex items-center justify-between">
           <div>
             <p className="text-slate-500 dark:text-slate-400 text-xs font-medium uppercase tracking-wider">Total Documents</p>
-            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{stats?.total_documents ?? documents.length}</h3>
+            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{stats?.total_documents ?? "—"}</h3>
             <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" /> {stats?.indexed_count || 0} Indexed
+              <CheckCircle2 className="w-3 h-3" /> {stats?.indexed_count ?? "—"} Indexed
             </p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
@@ -122,7 +147,7 @@ export const Dashboard: React.FC = () => {
         <div className="glass-panel p-5 rounded-xl border border-slate-200 dark:border-white/10 flex items-center justify-between">
           <div>
             <p className="text-slate-500 dark:text-slate-400 text-xs font-medium uppercase tracking-wider">Active Conversations</p>
-            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{conversationCount}</h3>
+            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{initializing || isLoadingConversations || conversationsFailed ? '—' : conversationCount}</h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Grounded AI history</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-cyan-50 dark:bg-cyan-500/10 border border-cyan-200 dark:border-cyan-500/20 flex items-center justify-center text-cyan-600 dark:text-cyan-400">
@@ -133,7 +158,7 @@ export const Dashboard: React.FC = () => {
         <div className="glass-panel p-5 rounded-xl border border-slate-200 dark:border-white/10 flex items-center justify-between">
           <div>
             <p className="text-slate-500 dark:text-slate-400 text-xs font-medium uppercase tracking-wider">Total Pages</p>
-            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{stats?.total_pages || 0}</h3>
+            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{stats?.total_pages ?? "—"}</h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Indexed pages</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-purple-50 dark:bg-purple-500/10 border border-purple-200 dark:border-purple-500/20 flex items-center justify-center text-purple-600 dark:text-purple-400">
@@ -144,11 +169,11 @@ export const Dashboard: React.FC = () => {
         <div className="glass-panel p-5 rounded-xl border border-slate-200 dark:border-white/10 flex items-center justify-between">
           <div>
             <p className="text-slate-500 dark:text-slate-400 text-xs font-medium uppercase tracking-wider">Storage Usage</p>
-            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{formatBytes(stats?.total_file_size_bytes)}</h3>
+            <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{stats ? formatBytes(stats.total_file_size_bytes) : '—'}</h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
               {usage
                 ? `${Math.round(usage.storage_bytes_limit / (1024 * 1024))} MB limit · ${usage.queries_today}/${usage.queries_daily_limit} queries today`
-                : 'Knowledge File Cache'}
+                : usageFailed ? 'Usage unavailable' : 'Loading usage…'}
             </p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 flex items-center justify-center text-amber-600 dark:text-amber-400">
@@ -227,7 +252,11 @@ export const Dashboard: React.FC = () => {
             </button>
           </div>
 
-          {documents.length === 0 ? (
+          {initializing || isLoading ? (
+            <p>Loading documents…</p>
+          ) : listFailed ? (
+            <p>Recent documents unavailable.</p>
+          ) : documents.length === 0 ? (
             <p className="text-xs text-slate-500 py-8 text-center italic">
               No documents uploaded yet. Upload a PDF to start asking questions!
             </p>
@@ -282,7 +311,11 @@ export const Dashboard: React.FC = () => {
             </button>
           </div>
 
-          {conversations.length === 0 ? (
+          {initializing || isLoadingConversations ? (
+            <p>Loading conversations…</p>
+          ) : conversationsFailed ? (
+            <p>Recent conversations unavailable.</p>
+          ) : conversations.length === 0 ? (
             <p className="text-xs text-slate-500 py-8 text-center italic">
               No conversations yet. Start a chat to interact with your knowledge base.
             </p>

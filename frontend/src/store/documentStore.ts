@@ -8,6 +8,8 @@ interface DocumentState {
   offset: number;
   total: number;
   stats: DocumentStats | null;
+  statsFailed: boolean;
+  listFailed: boolean;
   hasLoaded: boolean;
   isLoading: boolean;
   isUploading: boolean;
@@ -29,6 +31,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let session = 0;
   let revision = 0;
+  let statsRequest = 0;
   let allDocuments = false;
   let activeSearch: string | undefined;
 
@@ -53,7 +56,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
   return {
     documents: [],
     offset: 0, total: 0,
-    stats: null,
+    stats: null, statsFailed: false, listFailed: false,
     hasLoaded: false,
     isLoading: false,
     isUploading: false,
@@ -70,7 +73,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       set({
         documents: [],
         offset: 0, total: 0,
-        stats: null,
+        stats: null, statsFailed: false, listFailed: false,
         hasLoaded: false,
         isLoading: false,
         isUploading: false,
@@ -83,7 +86,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       clearTimeout(timer);
       activeSearch = search;
       allDocuments = all;
-      set({ isLoading: true, error: null, hasLoaded: false });
+      set({ isLoading: true, listFailed: false, error: null, hasLoaded: false });
       try {
         const page = await documentService.getDocuments(search, offset, all);
         if (request !== revision) return;
@@ -96,6 +99,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         if (request !== revision) return;
         scheduleRefresh();
         set({
+          listFailed: true,
           error: err.response?.data?.detail || 'Failed to fetch documents',
           isLoading: false,
         });
@@ -103,13 +107,14 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     fetchStats: async () => {
+      const request = ++statsRequest;
       const owner = session;
       try {
         const stats = await documentService.getStats();
-        if (owner !== session) return;
-        set({ stats });
+        if (owner !== session || request !== statsRequest) return;
+        set({ stats, statsFailed: false });
       } catch {
-        // ignore stats refresh error
+        if (owner === session && request === statsRequest) set({ stats: null, statsFailed: true });
       }
     },
 
