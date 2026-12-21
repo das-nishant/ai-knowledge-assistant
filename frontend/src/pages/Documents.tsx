@@ -171,8 +171,8 @@ export const Documents: React.FC = () => {
   };
 
   const handleAskInChat = (documentId: number) => {
-    setSelectedDocumentId(documentId);
     startNewChat();
+    setSelectedDocumentId(documentId);
     navigate('/chat');
   };
 

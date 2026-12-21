@@ -2,7 +2,25 @@ import { create } from 'zustand';
 import { Conversation, Message } from '../types';
 import { chatService } from '../services/chat';
 
-interface ChatState {
+interface Composer {
+  inputPrompt: string;
+  selectedDocumentId: number | null;
+  selectedFolder: string | null;
+}
+
+const blankComposer: Composer = { inputPrompt: '', selectedDocumentId: null, selectedFolder: null };
+const composers = new Map<number, Composer>();
+
+function rememberComposer({ currentConversationId, inputPrompt, selectedDocumentId, selectedFolder }: ChatState) {
+  if (currentConversationId === null) return;
+  if (inputPrompt || selectedDocumentId !== null || selectedFolder !== null) {
+    composers.set(currentConversationId, { inputPrompt, selectedDocumentId, selectedFolder });
+  } else {
+    composers.delete(currentConversationId);
+  }
+}
+
+interface ChatState extends Composer {
   conversations: Conversation[];
   conversationCount: number;
   hasOlder: boolean;
@@ -11,8 +29,7 @@ interface ChatState {
   currentTitle: string | null;
   currentShareToken: string | null;
   messages: Message[];
-  selectedDocumentId: number | null;
-  selectedFolder: string | null;
+  setInputPrompt: (value: string) => void;
   isLoadingConversations: boolean;
   isLoadingMessages: boolean;
   isSending: boolean;
@@ -48,8 +65,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   currentTitle: null,
   currentShareToken: null,
   messages: [],
-  selectedDocumentId: null,
-  selectedFolder: null,
+  ...blankComposer,
+  setInputPrompt: (inputPrompt) => set({ inputPrompt }),
   isLoadingConversations: false,
   isLoadingMessages: false,
   isSending: false,
@@ -82,7 +99,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectConversation: async (conversationId: number, messageId?: number) => {
     const request = ++view;
+    rememberComposer(get());
     set({
+      ...(composers.get(conversationId) ?? blankComposer),
       searchMatch: null,
       currentConversationId: conversationId,
       hasOlder: false,
@@ -120,6 +139,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch (err: any) {
       if (request !== view) return;
       set({
+        ...blankComposer,
         currentConversationId: null,
         error: err.response?.data?.detail || 'Failed to load conversation messages',
         isLoadingMessages: false,
@@ -146,8 +166,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   startNewChat: () => {
+    rememberComposer(get());
     view++;
     set({
+      ...blankComposer,
       isLoadingMessages: false,
       isSending: false,
       searchMatch: null,
@@ -384,6 +406,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       await chatService.deleteConversation(conversationId);
       if (request !== session) return;
       if (get().currentConversationId === conversationId) get().startNewChat();
+      composers.delete(conversationId);
       list++;
       set((state) => ({
         conversations: state.conversations.filter((c) => c.id !== conversationId),
@@ -397,10 +420,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   clearAllConversations: () => {
+    composers.clear();
     session++;
     view++;
     list++;
     set({
+      ...blankComposer,
       conversationCount: 0, hasOlder: false,
       conversations: [],
       isLoadingConversations: false,

@@ -92,6 +92,8 @@ export const Chat: React.FC = () => {
     currentConversationId,
     currentShareToken,
     changeSharing,
+    inputPrompt,
+    setInputPrompt,
     selectedDocumentId,
     selectedFolder,
     isSending,
@@ -109,7 +111,6 @@ export const Chat: React.FC = () => {
 
   const { documents, hasLoaded: hasLoadedDocuments, isLoading: loadingDocuments, fetchDocuments } = useDocumentStore();
 
-  const [inputPrompt, setInputPrompt] = useState('');
   const [activeCitation, setActiveCitation] = useState<CitationSource | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -154,7 +155,7 @@ export const Chat: React.FC = () => {
     const prompt = inputPrompt;
     setInputPrompt('');
     const sent = await sendMessage(prompt);
-    if (sent === false) setInputPrompt((draft) => draft || prompt);
+    if (sent === false && !useChatStore.getState().inputPrompt) setInputPrompt(prompt);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -585,7 +586,7 @@ export const Chat: React.FC = () => {
                 type="button"
                 className="shrink-0 underline"
                 onClick={() => {
-                  setInputPrompt((draft) => draft && draft !== failedPrompt ? failedPrompt + '\n' + draft : failedPrompt);
+                  setInputPrompt(inputPrompt && inputPrompt !== failedPrompt ? failedPrompt + '\n' + inputPrompt : failedPrompt);
                   clearError();
                 }}
               >

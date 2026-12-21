@@ -94,3 +94,24 @@ it('ignores pending search pages after navigation', async () => {
   expect(state().messages).toEqual([]);
   expect(state().searchMatch).toBeNull();
 });
+
+it('isolates drafts and scope and forgets both on session reset', async () => {
+  vi.mocked(chatService.getConversationDetail).mockResolvedValue({ messages: [] } as any);
+  state().clearAllConversations();
+  await state().selectConversation(1);
+  state().setInputPrompt('first draft');
+  state().setSelectedDocumentId(4);
+  await state().selectConversation(2);
+  expect(state()).toMatchObject({ inputPrompt: '', selectedDocumentId: null });
+  state().setSelectedFolder('Notes');
+  state().setInputPrompt('second draft');
+  await state().selectConversation(1);
+  expect(state()).toMatchObject({ inputPrompt: 'first draft', selectedDocumentId: 4, selectedFolder: null });
+  state().startNewChat();
+  expect(state()).toMatchObject({ inputPrompt: '', selectedDocumentId: null, selectedFolder: null });
+  await state().selectConversation(2);
+  expect(state()).toMatchObject({ inputPrompt: 'second draft', selectedFolder: 'Notes' });
+  state().clearAllConversations();
+  await state().selectConversation(1);
+  expect(state()).toMatchObject({ inputPrompt: '', selectedDocumentId: null, selectedFolder: null });
+});
