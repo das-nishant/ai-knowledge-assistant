@@ -25,3 +25,14 @@ class RetrievalTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 retriever.retrieve_documents("query")
             self.assertEqual(error.exception.status_code, 503)
+
+    def test_gate_preserves_paraphrases_and_codes_but_rejects_noise(self):
+        from unittest.mock import Mock
+        store = Mock()
+        store.embeddings.embed_query.return_value = [1, 0]
+        store.get.return_value = {"ids": ["noise", "meaning"], "embeddings": [[0.1, 1], [0.8, 0.6]]}
+        docs = [LCDocument(id="noise", page_content="Page 1 of car.pdf: Apple harvest"),
+                LCDocument(id="meaning", page_content="Automobile maintenance"),
+                LCDocument(page_content="Reference QA-723")]
+        self.assertEqual(retriever.relevant_passages("car repairs QA-723", docs, store), docs[1:])
+        self.assertEqual(retriever.relevant_passages("Explain page 1", docs, store), docs)

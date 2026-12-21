@@ -116,6 +116,11 @@ npx playwright install chromium
 npm run test:browser
 ```
 
+Focused retrieval keeps passages with matching topic terms, an exact identifier
+or cosine similarity of at least 0.35. Page-only requests and broad overviews
+can sample without a topic match. The threshold is a starting point for MiniLM.
+Evaluate it against representative questions before tuning it for your library.
+
 Run `python -m scripts.check_rag` for the optional live synthetic evaluation.
 It consumes Groq quota. The expanded evaluator in PR #56 reports separate
 scores for expected codes, supporting evidence and inline page references.

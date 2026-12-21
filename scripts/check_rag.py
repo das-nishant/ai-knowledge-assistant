@@ -7,6 +7,7 @@ import tempfile
 from time import perf_counter
 from unittest.mock import patch
 
+from fastapi import HTTPException
 import chromadb
 from langchain_core.documents import Document
 from app.core.config import GROQ_API_KEY
@@ -40,7 +41,12 @@ def evaluate(ask):
     results = {}
     for name, question, scope, required in CASES:
         started = perf_counter()
-        answer, sources = ask(question, [], 1, scope)
+        try:
+            answer, sources = ask(question, [], 1, scope)
+        except HTTPException as exc:
+            if exc.status_code != 422 or not str(exc.detail).startswith("No supporting passages"):
+                raise
+            answer, sources = REFUSAL, []
         keys = {(s.get("document_id"), s.get("page")) for s in sources}
         allowed = {key for key in FACTS if key[0] != 3 and scope in (None, key[0])}
         expected = {FACTS[key] for key in required}
