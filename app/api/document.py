@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from langchain_groq import ChatGroq
 
 from app.core.events import failure
+from app.services.provider_errors import EmptyOutput, provider_error, provider_limit
 from app.core.config import (
     GROQ_API_KEY,
     GROQ_MODEL,
@@ -383,24 +384,6 @@ def _document_kind_label(filename: str) -> str:
     }.get(ext, "document")
 
 
-class _EmptySummary(Exception):
-    pass
-
-
-def _summary_limit(exc: Exception) -> int | None:
-    code = getattr(exc, "status_code", None)
-    if code is not None:
-        return code if code in (413, 429) else None
-    # Some provider wrappers expose only the error text.
-    text = str(exc).lower()
-    if any(marker in text for marker in ("rate_limit_exceeded", "rate limit", "tpm")):
-        return 429
-    for code in (413, 429):
-        if str(code) in text.replace(":", " ").split():
-            return code
-    return None
-
-
 @router.post("/{document_id}/summary", response_model=DocumentSummaryResponse)
 def generate_document_summary(
     document_id: int,
@@ -477,7 +460,7 @@ Provide a structured, well-organized Markdown summary:
         )
     except Exception as exc:
         failure("summary_initialization_failed", exc, document_id)
-        raise HTTPException(503, "AI summary service unavailable. Please try again later.") from exc
+        raise provider_error(exc, "summary") from exc
 
     # One compact retry shares the same reservation. Report the final failure.
     compact_limit = min(5500, max(2500, len(sample_text) // 2))
@@ -486,20 +469,14 @@ Provide a structured, well-organized Markdown summary:
             res = llm.invoke(_build_prompt(excerpts))
             summary_text = (getattr(res, "content", "") or "").strip()
             if not summary_text:
-                raise _EmptySummary()
+                raise EmptyOutput()
             break
         except Exception as exc:
-            limit = _summary_limit(exc)
-            if attempt == 0 and (limit or isinstance(exc, _EmptySummary)):
+            limit = provider_limit(exc)
+            if attempt == 0 and (limit or isinstance(exc, EmptyOutput)):
                 continue
             failure("summary_retry_failed" if attempt else "summary_failed", exc, document_id)
-            if isinstance(exc, _EmptySummary):
-                raise HTTPException(502, "The AI returned an empty summary. Please try again.") from exc
-            if limit == 429:
-                raise HTTPException(429, "AI rate limit reached. Please try again later.") from exc
-            if limit == 413:
-                raise HTTPException(502, "The summary request exceeded the AI provider's size limit.") from exc
-            raise HTTPException(503, "AI summary service unavailable. Please try again later.") from exc
+            raise provider_error(exc, "summary") from exc
 
     return DocumentSummaryResponse(
         document_id=document_id,
