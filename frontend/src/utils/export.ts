@@ -17,6 +17,12 @@ export function downloadMarkdownFile(filenameBase: string, content: string): voi
   URL.revokeObjectURL(url);
 }
 
+// Match the document number in the private chat selector. Put it first so
+// truncating a long filename still leaves a distinguishable label.
+export function citationLabel(source: CitationSource): string {
+  return source.document_id == null ? source.filename : `#${source.document_id} · ${source.filename}`;
+}
+
 function uniqueSources(sources: CitationSource[]): CitationSource[] {
   const seen = new Set<string>();
   return sources.filter((src) => {
@@ -35,7 +41,7 @@ export function formatConversationMarkdown(title: string, messages: Message[]): 
     if (msg.sources && msg.sources.length > 0) {
       md += `*Retrieved Sources:*\n`;
       uniqueSources(msg.sources).forEach((src) => {
-        md += `- ${src.filename} (Page ${src.page || 'N/A'})\n`;
+        md += `- ${citationLabel(src)} (Page ${src.page || 'N/A'})\n`;
       });
       md += `\n`;
     }

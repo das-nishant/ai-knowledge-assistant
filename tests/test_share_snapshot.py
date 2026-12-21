@@ -38,3 +38,23 @@ class Snapshots(unittest.TestCase):
         new_token = create()
         self.assertNotEqual(token, new_token)
         self.assertEqual(len(client.get("/shared/" + new_token).json()["messages"]), 2)
+
+    def test_duplicate_names_get_snapshot_local_labels_without_private_metadata(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, user = case._register_and_auth_headers()
+        with fixtures.TestingSessionLocal() as db:
+            db.add(Conversation(id=1, title="Compare", user_id=user["id"]))
+            for doc_id in (835, 923, 835):
+                db.add(Message(conversation_id=1, role="assistant", content="Answer", sources=[{
+                    "filename": "report.pdf", "page": 2, "document_id": doc_id, "content": "private",
+                }]))
+            db.commit()
+        token = case.client.post("/conversations/1/share", headers=headers).json()["share_token"]
+        public = case.client.get("/shared/" + token).json()
+        self.assertEqual([m["sources"][0] for m in public["messages"]], [
+            {"filename": f"File {i} · report.pdf", "page": 2} for i in (1, 2, 1)
+        ])
+        private = case.client.get("/conversations/1", headers=headers).json()
+        self.assertEqual(private["messages"][0]["sources"][0]["filename"], "report.pdf")
