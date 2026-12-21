@@ -39,7 +39,7 @@ export const Dashboard: React.FC = () => {
   const upload = async (file: File) => {
     if (useDocumentStore.getState().isUploading) return;
     setUploadError(null);
-    if (!await upload(file)) {
+    if (!await uploadDocument(file)) {
       setUploadError(useDocumentStore.getState().error || 'Failed to upload document');
     }
   };
