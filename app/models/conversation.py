@@ -1,4 +1,4 @@
-from sqlalchemy import Index, Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import JSON, Index, Column, Integer, String, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -16,6 +16,7 @@ class Conversation(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     title = Column(String, nullable=True, default="New Conversation")
     share_token = Column(String, unique=True, index=True, nullable=True)
+    share_snapshot = Column(JSON(none_as_null=True), nullable=True)
 
     created_at = Column(
         DateTime(timezone=True),

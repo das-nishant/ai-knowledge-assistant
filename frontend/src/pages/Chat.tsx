@@ -358,7 +358,7 @@ export const Chat: React.FC = () => {
                       ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15'
                       : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5'
                   }`}
-                  title="Share read-only conversation link"
+                  title="Share a snapshot of this conversation"
                 >
                   <Share2 className="w-4 h-4" />
                   <span className="hidden md:inline">Share</span>
@@ -397,7 +397,7 @@ export const Chat: React.FC = () => {
         <div className="px-4 py-2.5 bg-indigo-50/90 dark:bg-indigo-500/10 border-b border-indigo-200 dark:border-indigo-500/20 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="text-slate-700 dark:text-slate-200 font-medium">Read-only link:</span>
+            <span className="text-slate-700 dark:text-slate-200 font-medium">Snapshot · Revoke and share again to include changes</span>
             <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-[11px] truncate max-w-xs md:max-w-md">
               {`${window.location.origin}/share/${currentShareToken}`}
             </code>
