@@ -115,8 +115,7 @@ def _is_overview_query(query: str) -> bool:
     text = " ".join(query.casefold().split()).strip(" .?!")
     if text in _QUICK_OVERVIEWS:
         return True
-    text = re.sub(r"\b(?:pages?|p\.)\s*(?:number\s*)?\d+"
-                  r"(?:\s*(?:[-–—,&]|to|through|and)\s*\d+)*\b", "page", text)
+    text = PAGE_REFERENCE.sub("page", text)
     if not re.search(r"\b(?:summari[sz]e|summary|overview|topics|takeaways|concepts|details|"
                      r"everything|covered|contents|about|action items)\b", text):
         return False
