@@ -37,6 +37,28 @@ def seed():
         vectorstore.create_vectorstore("example.pdf", owner, doc, documents=pages)
 
 
+def grounded_answer(answer, required):
+    """Accept only the seeded code claims and their citations in this closed fixture."""
+    remaining = {FACTS[key] for key in required}
+    page = required[0][1]  # Both orchard documents share the same page number.
+    subject = "storage" if page == 2 else "orchard project"
+    citation = rf"\[(?:example\.pdf,\s*)?page\s+{page}\]"
+    claim = re.compile(
+        rf"(?:(?:the\s+)?{subject}\s+codes?\s+(?:is|are)\s+)?"
+        rf"([A-Z]+-\d+)\b[.\s]*(?:{citation})?", re.I,
+    )
+    text = answer.replace("**", "").strip()
+    while remaining:
+        match = claim.match(text)
+        if not match or match[1].upper() not in remaining:
+            return False
+        remaining.remove(match[1].upper())
+        text = text[match.end():].strip()
+        if remaining:
+            text = re.sub(r"^[.,;]?\s*(?:and\s+)?", "", text, flags=re.I)
+    return text in ("", ".")
+
+
 def evaluate(ask):
     results = {}
     for name, question, scope, required in CASES:
@@ -49,15 +71,13 @@ def evaluate(ask):
             answer, sources = REFUSAL, []
         keys = {(s.get("document_id"), s.get("page")) for s in sources}
         allowed = {key for key in FACTS if key[0] != 3 and scope in (None, key[0])}
-        expected = {FACTS[key] for key in required}
-        codes = set(re.findall(r"\b[A-Z]+-\d+\b", answer.upper()))
         pages = {int(p) for p in re.findall(r"\[(?:[^\[\]]+?,\s*)?Page\s+(\d+)\]", answer, re.I)}
         support = all(any(
             s.get("document_id") == doc and s.get("page") == page
             and FACTS[doc, page] in s.get("content", "") for s in sources
         ) for doc, page in required)
         results[name] = {
-            "answer": codes == expected if required else answer.strip() == REFUSAL,
+            "answer": grounded_answer(answer, required) and support if required else answer.strip() == REFUSAL,
             "evidence": keys <= allowed and support and all(s.get("filename") == "example.pdf" for s in sources),
             "inline_pages": pages == {page for _, page in required},
             "elapsed_ms": round((perf_counter() - started) * 1000),

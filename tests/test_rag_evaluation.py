@@ -26,3 +26,18 @@ class EvaluationTests(TestCase):
         foreign = {"document_id": 3, "page": 1, "filename": "example.pdf", "content": "OTHER-821"}
         report = evaluate(Mock(return_value=("LIME-734 and OTHER-821 [Page 9]", [foreign])))
         self.assertEqual(set(report["scores"].values()), {0}, report)
+
+    def test_extra_claims_fail_even_with_correct_sources_and_pages(self):
+        source = {"document_id": 1, "page": 1, "filename": "example.pdf", "content": "LIME-734"}
+        def score(answer):
+            return evaluate(Mock(return_value=(answer, [source])))["cases"]["first"]["answer"]
+
+        self.assertTrue(score("The orchard project code is **LIME-734** [example.pdf, Page 1]."))
+        for answer in (
+            "LIME-734 [Page 1] The annual budget is $999 million.",
+            "The project was cancelled. LIME-734 [Page 1]",
+            "The storage code is LIME-734 [Page 1]",
+            "LIME-734 [invented.pdf, Page 1]",
+        ):
+            with self.subTest(answer=answer):
+                self.assertFalse(score(answer))
