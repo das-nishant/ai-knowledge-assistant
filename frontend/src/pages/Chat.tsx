@@ -12,6 +12,7 @@ import {
   downloadMarkdownFile,
   exportMarkdownAsPdf,
   formatConversationMarkdown,
+  formatMessageMarkdown,
 } from '../utils/export';
 import {
   Send,
@@ -526,7 +527,7 @@ export const Chat: React.FC = () => {
                       </button>
                     )}
                     <button
-                      onClick={() => downloadMarkdownFile(`${currentTitle || 'answer'}_${msg.id}`, msg.content)}
+                      onClick={() => downloadMarkdownFile(`${currentTitle || 'answer'}_${msg.id}`, formatMessageMarkdown(msg))}
                       className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
                       title="Download answer as Markdown (.md)"
                     >

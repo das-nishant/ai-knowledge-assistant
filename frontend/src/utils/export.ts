@@ -33,18 +33,19 @@ function uniqueSources(sources: CitationSource[]): CitationSource[] {
   });
 }
 
+export function formatMessageMarkdown(msg: Message): string {
+  if (!msg.sources?.length) return msg.content;
+  const labels = uniqueSources(msg.sources).map(src =>
+    `- ${citationLabel(src)} (Page ${src.page ?? 'N/A'})`
+  );
+  return `${msg.content}\n\n*Retrieved Sources:*\n${labels.join('\n')}`;
+}
+
 export function formatConversationMarkdown(title: string, messages: Message[]): string {
   let md = `# AI Knowledge Assistant Chat Export\n**Title:** ${title || 'Conversation'}\n**Date:** ${new Date().toLocaleString()}\n\n---\n\n`;
   messages.forEach((msg) => {
     const role = msg.role === 'user' ? 'User' : 'AI Assistant';
-    md += `### ${role}\n${msg.content}\n\n`;
-    if (msg.sources && msg.sources.length > 0) {
-      md += `*Retrieved Sources:*\n`;
-      uniqueSources(msg.sources).forEach((src) => {
-        md += `- ${citationLabel(src)} (Page ${src.page || 'N/A'})\n`;
-      });
-      md += `\n`;
-    }
+    md += `### ${role}\n${formatMessageMarkdown(msg)}\n\n`;
     md += `---\n\n`;
   });
   return md;
