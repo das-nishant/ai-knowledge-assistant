@@ -1,3 +1,4 @@
+import { CopyButton } from '../components/common/CopyButton';
 import { chatService } from '../services/chat';
 import React, { useState, useEffect, useRef } from 'react';
 import 'highlight.js/styles/atom-one-dark.css';
@@ -17,8 +18,6 @@ import {
   User as UserIcon,
   FileText,
   BookOpen,
-  Copy,
-  Check,
   Sparkles,
   Edit2,
   Plus,
@@ -111,13 +110,10 @@ export const Chat: React.FC = () => {
   const { documents, hasLoaded: hasLoadedDocuments, isLoading: loadingDocuments, fetchDocuments } = useDocumentStore();
 
   const [inputPrompt, setInputPrompt] = useState('');
-  const [copiedId, setCopiedId] = useState<number | null>(null);
   const [activeCitation, setActiveCitation] = useState<CitationSource | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [copiedCitation, setCopiedCitation] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [shareCopied, setShareCopied] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -149,7 +145,6 @@ export const Chat: React.FC = () => {
     setActiveCitation(null);
     setIsRenaming(false);
     setShareOpen(false);
-    setShareCopied(false);
   }, [currentConversationId]);
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -167,12 +162,6 @@ export const Chat: React.FC = () => {
       e.preventDefault();
       handleSend();
     }
-  };
-
-  const copyToClipboard = (text: string, msgId: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(msgId);
-    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const handleSaveTitle = () => {
@@ -194,14 +183,6 @@ export const Chat: React.FC = () => {
     } finally {
       setIsSharing(false);
     }
-  };
-
-  const handleCopyShareUrl = () => {
-    if (!currentShareToken) return;
-    const url = `${window.location.origin}/share/${currentShareToken}`;
-    navigator.clipboard.writeText(url);
-    setShareCopied(true);
-    setTimeout(() => setShareCopied(false), 2000);
   };
 
   const handleRevokeShare = async () => {
@@ -408,13 +389,10 @@ export const Chat: React.FC = () => {
             </code>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyShareUrl}
-              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium"
-            >
-              {shareCopied ? 'Copied!' : 'Copy Link'}
-            </button>
+            <CopyButton
+              label="Copy Link" text={`${window.location.origin}/share/${currentShareToken}`}
+              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1.5"
+            />
             <button
               type="button"
               disabled={isSharing}
@@ -512,7 +490,6 @@ export const Chat: React.FC = () => {
                                 type="button"
                                 title={src.filename}
                                 onClick={() => {
-                                  setCopiedCitation(false);
                                   setActiveCitation(src);
                                 }}
                                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs transition-colors"
@@ -553,17 +530,10 @@ export const Chat: React.FC = () => {
                     >
                       <Download className="w-3.5 h-3.5" />
                     </button>
-                    <button
-                      onClick={() => copyToClipboard(msg.content, msg.id)}
-                      className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                      title="Copy response"
-                    >
-                      {copiedId === msg.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                    <CopyButton
+                      label="Copy response" text={msg.content} iconOnly
+                      className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 inline-flex items-center gap-1.5"
+                    />
                   </div>
                 )}
               </div>
@@ -681,7 +651,6 @@ export const Chat: React.FC = () => {
         <div
           onClick={() => {
             setActiveCitation(null);
-            setCopiedCitation(false);
           }}
           className="fixed inset-0 z-50 bg-black/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
@@ -701,7 +670,6 @@ export const Chat: React.FC = () => {
                 aria-label="Close source preview"
                 onClick={() => {
                   setActiveCitation(null);
-                  setCopiedCitation(false);
                 }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors shrink-0"
               >
@@ -724,28 +692,15 @@ export const Chat: React.FC = () => {
             </div>
 
             <div className="pt-2 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(cleanCitationText(activeCitation.content));
-                  setCopiedCitation(true);
-                  setTimeout(() => setCopiedCitation(false), 2000);
-                }}
+              <CopyButton
+                label="Copy Excerpt" text={cleanCitationText(activeCitation.content)}
                 className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
-              >
-                {copiedCitation ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedCitation ? 'Copied!' : 'Copy Excerpt'}</span>
-              </button>
+              />
 
               <button
                 type="button"
                 onClick={() => {
                   setActiveCitation(null);
-                  setCopiedCitation(false);
                 }}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
               >

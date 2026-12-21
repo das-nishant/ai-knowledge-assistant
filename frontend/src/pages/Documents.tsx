@@ -1,3 +1,4 @@
+import { CopyButton } from '../components/common/CopyButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -24,8 +25,6 @@ import {
   Plus,
   X,
   Sparkles,
-  Copy,
-  Check,
   Download,
   Link2,
   Folder,
@@ -96,7 +95,6 @@ export const Documents: React.FC = () => {
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [summaryDocId, setSummaryDocId] = useState<number | null>(null);
   const [summaryDocName, setSummaryDocName] = useState('');
-  const [copiedSummary, setCopiedSummary] = useState(false);
   const [showUrlForm, setShowUrlForm] = useState(false);
   const [urlInput, setUrlInput] = useState('');
 
@@ -180,7 +178,6 @@ export const Documents: React.FC = () => {
 
   const handleGenerateSummary = async (docId: number, filename: string, forceRefresh = false) => {
     const request = ++summaryRequest.current;
-    setCopiedSummary(false);
     setSummaryDocId(docId);
     setSummaryDocName(filename);
     setSummaryError(null);
@@ -202,14 +199,6 @@ export const Documents: React.FC = () => {
       setSummaryError(err.response?.data?.detail || 'Failed to generate document summary.');
     } finally {
       if (request === summaryRequest.current) setIsGeneratingSummary(false);
-    }
-  };
-
-  const copySummary = () => {
-    if (summaryData) {
-      navigator.clipboard.writeText(summaryData.summary);
-      setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 2000);
     }
   };
 
@@ -881,13 +870,10 @@ export const Documents: React.FC = () => {
             {summaryData && (
               <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={copySummary}
+                  <CopyButton
+                    label="Copy" text={summaryData.summary}
                     className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
-                  >
-                    {copiedSummary ? <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedSummary ? 'Copied' : 'Copy'}</span>
-                  </button>
+                  />
                   <button
                     onClick={() =>
                       downloadMarkdownFile(
