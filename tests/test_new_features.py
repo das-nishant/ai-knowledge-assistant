@@ -38,6 +38,7 @@ class NewFeaturesTests(unittest.TestCase):
         from fastapi import HTTPException
 
         headers = self._auth_headers()
+        test_api.seed_indexed_document(self.client.get("/auth/me", headers=headers).json()["id"])
         with (
             patch("app.services.chat_service.reserve_generation", side_effect=HTTPException(429)),
             patch("app.services.chat_service.plan_search_queries") as plan,
@@ -49,13 +50,15 @@ class NewFeaturesTests(unittest.TestCase):
 
     def test_streaming_chat_and_regenerate_share_and_search(self):
         headers = self._auth_headers()
+        test_api.seed_indexed_document(self.client.get("/auth/me", headers=headers).json()["id"])
         fake_chain = MagicMock()
         fake_chain.stream.side_effect = [
             iter(["Hello ", "world!"]),
             iter(["Updated ", "reply!"]),
         ]
 
-        with patch("app.services.chat_service.plan_search_queries", return_value=["neurons"]), \
+        with patch("app.services.chat_service.retrieve_documents", return_value=[]), \
+             patch("app.services.chat_service.plan_search_queries", return_value=["neurons"]), \
              patch("app.services.chat_service.get_chain", return_value=fake_chain), \
              patch("app.services.chat_service.generate_title", return_value="Neural Networks"):
             r1 = self.client.post("/chat/stream", json={"message": "Explain neurons"}, headers=headers)
