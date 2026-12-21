@@ -245,7 +245,7 @@ def get_conversation_detail(
     return ConversationDetailResponse(
         id=conv.id,
         title=conv.title or "New Conversation",
-        share_token=conv.share_token,
+        share_token=conv.share_token if conv.share_snapshot else None,
         created_at=conv.created_at,
         updated_at=conv.updated_at,
         messages=formatted_msgs,
@@ -305,17 +305,37 @@ def clear_all_conversations(
     return {"message": f"Successfully deleted {count} conversations", "deleted_count": count}
 
 
+def _public_snapshot(db: Session, conv: Conversation) -> SharedConversationResponse:
+    msgs = messages_query(db, conv.id).all()[::-1]
+    formatted_msgs = [
+        SharedMessage(
+            id=m.id,
+            role=m.role,
+            content=m.content,
+            sources=m.sources if isinstance(m.sources, list) else None,
+            created_at=m.created_at,
+        )
+        for m in msgs
+    ]
+    return SharedConversationResponse(
+        title=conv.title or "Shared Conversation",
+        created_at=conv.created_at,
+        messages=formatted_msgs,
+    )
+
+
 @router.post("/conversations/{conversation_id}/share", response_model=ShareLinkResponse)
 def create_share_link(
     conversation_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    conv = get_conversation(db=db, conversation_id=conversation_id, user_id=current_user.id)
+    conv = get_conversation(db=db, conversation_id=conversation_id, user_id=current_user.id, lock=True)
     if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
-    if not conv.share_token:
+    if not conv.share_token or not conv.share_snapshot:
+        conv.share_snapshot = _public_snapshot(db, conv).model_dump(mode="json")
         conv.share_token = secrets.token_urlsafe(16)
         db.commit()
         db.refresh(conv)
@@ -333,10 +353,11 @@ def revoke_share_link(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    conv = get_conversation(db=db, conversation_id=conversation_id, user_id=current_user.id)
+    conv = get_conversation(db=db, conversation_id=conversation_id, user_id=current_user.id, lock=True)
     if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
+    conv.share_snapshot = None
     conv.share_token = None
     db.commit()
     return {"message": "Share link revoked"}
@@ -353,19 +374,7 @@ def get_shared_conversation(
     if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared conversation not found or link revoked")
 
-    msgs = messages_query(db, conv.id).all()[::-1]
-    formatted_msgs = [
-        SharedMessage(
-            id=m.id,
-            role=m.role,
-            content=m.content,
-            sources=m.sources if isinstance(m.sources, list) else None,
-            created_at=m.created_at,
-        )
-        for m in msgs
-    ]
-    return SharedConversationResponse(
-        title=conv.title or "Shared Conversation",
-        created_at=conv.created_at,
-        messages=formatted_msgs,
-    )
+    # Legacy links have no trustworthy boundary for the originally shared messages.
+    if not conv.share_snapshot:
+        raise HTTPException(410, "This link has expired. Ask the owner for a new snapshot.")
+    return SharedConversationResponse.model_validate(conv.share_snapshot)
