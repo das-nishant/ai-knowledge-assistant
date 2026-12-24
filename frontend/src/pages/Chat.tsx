@@ -8,9 +8,11 @@ import { useChatStore } from '../store/chatStore';
 import { useDocumentStore } from '../store/documentStore';
 import type { CitationSource } from '../types';
 import {
+  citationLabel,
   downloadMarkdownFile,
   exportMarkdownAsPdf,
   formatConversationMarkdown,
+  formatMessageMarkdown,
 } from '../utils/export';
 import {
   Send,
@@ -489,14 +491,14 @@ export const Chat: React.FC = () => {
                               <button
                                 key={sIdx}
                                 type="button"
-                                title={src.filename}
+                                title={citationLabel(src)}
                                 onClick={() => {
                                   setActiveCitation(src);
                                 }}
                                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs transition-colors"
                               >
                                 <FileText className="w-3 h-3 shrink-0" />
-                                <span className="truncate max-w-[180px]">{src.filename}</span>
+                                <span className="truncate max-w-[180px]">{citationLabel(src)}</span>
                                 {src.page && (
                                   <span className="text-[10px] bg-indigo-600 dark:bg-indigo-500/30 px-1.5 py-0.2 rounded text-white shrink-0">
                                     p.{src.page}
@@ -525,7 +527,7 @@ export const Chat: React.FC = () => {
                       </button>
                     )}
                     <button
-                      onClick={() => downloadMarkdownFile(`${currentTitle || 'answer'}_${msg.id}`, msg.content)}
+                      onClick={() => downloadMarkdownFile(`${currentTitle || 'answer'}_${msg.id}`, formatMessageMarkdown(msg))}
                       className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
                       title="Download answer as Markdown (.md)"
                     >
@@ -663,7 +665,7 @@ export const Chat: React.FC = () => {
               <div className="flex items-start gap-2.5 min-w-0 flex-1 text-indigo-600 dark:text-indigo-400">
                 <BookOpen className="w-5 h-5 shrink-0 mt-0.5" />
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base leading-snug break-words">
-                  {activeCitation.filename}
+                  {citationLabel(activeCitation)}
                 </h3>
               </div>
               <button

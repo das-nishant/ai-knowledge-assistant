@@ -314,12 +314,28 @@ def clear_all_conversations(
 
 def _public_snapshot(db: Session, conv: Conversation) -> SharedConversationResponse:
     msgs = messages_query(db, conv.id).all()[::-1]
+    # Number same-name files by first appearance within this public snapshot.
+    # The database IDs and private excerpts must stay out of shared metadata.
+    aliases: dict[str, dict[int | None, int]] = {}
+    for message in msgs:
+        if isinstance(message.sources, list):
+            for source in message.sources:
+                files = aliases.setdefault(source["filename"], {})
+                files.setdefault(source.get("document_id"), len(files) + 1)
+
+    def public_source(source):
+        name = source["filename"]
+        files = aliases[name]
+        if len(files) > 1:
+            name = f"File {files[source.get('document_id')]} · {name}"
+        return {"filename": name, "page": source.get("page")}
+
     formatted_msgs = [
         SharedMessage(
             id=m.id,
             role=m.role,
             content=m.content,
-            sources=m.sources if isinstance(m.sources, list) else None,
+            sources=[public_source(s) for s in m.sources] if isinstance(m.sources, list) else None,
             created_at=m.created_at,
         )
         for m in msgs
