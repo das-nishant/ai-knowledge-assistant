@@ -267,7 +267,7 @@ class ApiIntegrationTests(unittest.TestCase):
         fake_pages = [LCDocument(page_content="Artificial intelligence fundamentals.", metadata={"page": 0})]
         with patch("app.api.document.load_pdf", return_value=fake_pages), \
              patch("app.api.document.upload_collection_id", return_value="test"), \
-             patch("app.api.document.create_vectorstore") as mock_vs:
+             patch("app.api.document.prepare_index") as mock_vs:
             res1 = self.client.post(
                 "/documents/upload",
                 files={"file": ("same.pdf", b"%PDF-1.4 first", "application/pdf")},
@@ -392,7 +392,7 @@ class ApiIntegrationTests(unittest.TestCase):
         fake_pages = [LCDocument(page_content="Private data.", metadata={"page": 0})]
         with patch("app.api.document.load_pdf", return_value=fake_pages), \
              patch("app.api.document.upload_collection_id", return_value="test"), \
-             patch("app.api.document.create_vectorstore"):
+             patch("app.api.document.prepare_index"):
             up_res = self.client.post(
                 "/documents/upload",
                 files={"file": ("secret.pdf", b"%PDF-1.4 secret", "application/pdf")},
@@ -409,7 +409,7 @@ class ApiIntegrationTests(unittest.TestCase):
         fake_pages = [LCDocument(page_content="Intro content", metadata={"page": 0})]
         with patch("app.api.document.load_pdf", return_value=fake_pages), \
              patch("app.api.document.upload_collection_id", return_value="test"), \
-             patch("app.api.document.create_vectorstore"):
+             patch("app.api.document.prepare_index"):
             up_res = self.client.post(
                 "/documents/upload",
                 files={"file": ("report.pdf", b"%PDF-1.4 report", "application/pdf")},

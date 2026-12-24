@@ -15,7 +15,7 @@ class RecoveryTests(unittest.TestCase):
         fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
         with TemporaryDirectory() as folder, patch.object(document, "load_pdf", return_value=[1]), \
              patch.object(document, "collection_available", return_value=True), \
-             patch.object(document, "create_vectorstore") as index:
+             patch.object(document, "prepare_index") as index:
             path = Path(folder) / "notes.pdf"
             path.touch()
             with fixtures.TestingSessionLocal() as db:
@@ -44,3 +44,43 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(index.call_count, 2)
             with fixtures.TestingSessionLocal() as db:
                 self.assertEqual(db.get(Document, 1).status, "indexed")
+
+    def test_stale_preparation_never_writes_vectors(self):
+        from unittest.mock import Mock
+        from app.services import document_service
+
+        for change in ({"status": "deleting"}, {"index_key": "newer"}):
+            with self.subTest(change=change), fixtures.TestingSessionLocal() as db:
+                fixtures.Base.metadata.drop_all(fixtures.TEST_ENGINE)
+                fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
+                doc = Document(id=1, user_id=1, filename="notes.txt", filepath="notes.txt",
+                               status="indexed", index_key="original", vector_collection_id="col")
+                db.add(doc)
+                db.commit()
+                db.refresh(doc)
+                document_service.release_for_indexing(db, doc)
+                write = Mock()
+
+                def prepare(**kwargs):
+                    self.assertFalse(db.in_transaction())
+                    with fixtures.TestingSessionLocal.begin() as other:
+                        other.query(Document).filter_by(id=1).update(change)
+                    return write
+
+                with self.assertRaises(document_service.StaleIndex):
+                    document_service.publish_index(db, doc, [1], prepare)
+                write.assert_not_called()
+                current = db.get(Document, 1)
+                for field, value in change.items():
+                    self.assertEqual(getattr(current, field), value)
+
+    def test_recovery_skips_in_flight_upload_and_releases_guard(self):
+        with patch.object(document, "_index_upload") as run:
+            def during_upload(*args):
+                document.process_indexing_background("demo.txt", 1, 7, "demo.txt", recovery=True)
+            run.side_effect = during_upload
+            document.process_indexing_background("demo.txt", 1, 7, "demo.txt")
+            run.assert_called_once()
+            run.side_effect = None
+            document.process_indexing_background("demo.txt", 1, 7, "demo.txt", recovery=True)
+            self.assertEqual(run.call_count, 2)
