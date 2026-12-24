@@ -60,7 +60,11 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       try {
         const page = await documentService.getDocuments(activeSearch, get().offset, allDocuments);
         if (request !== revision) return;
-        set({ documents: mergeChanges(page.items, changes), total: page.total });
+        set(state => ({
+          documents: mergeChanges(page.items, changes), total: page.total,
+          listFailed: false, hasLoaded: allDocuments,
+          error: state.error === savedWarning ? null : state.error,
+        }));
         void get().fetchStats();
       } catch {
         if (request !== revision) return;
@@ -69,6 +73,15 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       }
       scheduleRefresh(Math.min(delay * 1.5, 15000));
     }, delay);
+  };
+
+  const savedWarning = 'Document saved. Refresh the list to see it. No need to upload again.';
+  const finishUpload = async (owner: number) => {
+    await get().fetchDocuments(activeSearch, 0, allDocuments);
+    if (owner !== session) return;
+    if (get().listFailed) set({ error: savedWarning });
+    await get().fetchStats();
+    if (owner === session) set({ isUploading: false });
   };
 
   return {
@@ -147,13 +160,8 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       try {
         const doc = await documentService.uploadDocument(file, folder);
         if (owner !== session) return null;
-        await get().fetchDocuments(activeSearch, 0, allDocuments);
-        if (owner !== session) return null;
-        await get().fetchStats();
-        if (owner !== session) return null;
-        set({ isUploading: false, error: null });
-
-        return doc;
+        await finishUpload(owner);
+        return owner === session ? doc : null;
       } catch (err: any) {
         if (owner !== session) return null;
         const detail = err.response?.data?.detail;
@@ -177,12 +185,8 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       try {
         const doc = await documentService.uploadFromUrl(url, folder);
         if (owner !== session) return null;
-        await get().fetchDocuments(activeSearch, 0, allDocuments);
-        if (owner !== session) return null;
-        await get().fetchStats();
-        if (owner !== session) return null;
-        set({ isUploading: false, error: null });
-        return doc;
+        await finishUpload(owner);
+        return owner === session ? doc : null;
       } catch (err: any) {
         if (owner !== session) return null;
         const detail = err.response?.data?.detail;
