@@ -68,20 +68,20 @@ def register(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    existing = get_user_by_email(db, email=user_data.email)
-    if existing:
+    user = None
+    if get_user_by_email(db, email=user_data.email) is None:
+        db.rollback()  # Release the read transaction before hashing.
+        user = create_user(
+            db=db,
+            name=user_data.name,
+            email=user_data.email,
+            hashed_password=hash_password(user_data.password),
+        )
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email address already registered",
         )
-    
-    hashed_pwd = hash_password(user_data.password)
-    user = create_user(
-        db=db,
-        name=user_data.name,
-        email=user_data.email,
-        hashed_password=hashed_pwd,
-    )
     
     access_token = create_access_token(data={"sub": str(user.id), "version": user.session_version})
     if smtp_configured():

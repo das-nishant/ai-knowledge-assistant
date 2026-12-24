@@ -213,6 +213,43 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(body["status"], "healthy")
         self.assertEqual(body["database"], "connected")
 
+    def test_registration_duplicate_after_precheck(self):
+        from app.models.user import User
+
+        self._register_and_auth_headers()
+        payload = {"name": "Other", "email": "ALICE@example.com", "password": "another123"}
+        # Both requests saw a free address before the first transaction committed.
+        with patch("app.api.auth.get_user_by_email", return_value=None):
+            response = self.client.post("/auth/register", json=payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "Email address already registered"})
+        with TestingSessionLocal() as db:
+            self.assertEqual(db.query(User).one().name, "Alice Dev")
+
+    def test_registration_postgres_email_conflict(self):
+        from types import SimpleNamespace
+        from sqlalchemy.exc import IntegrityError
+
+        duplicate = Exception("duplicate")
+        duplicate.pgcode = "23505"
+        duplicate.diag = SimpleNamespace(table_name="users", constraint_name="ix_users_email")
+        with patch.object(TestingSessionLocal.class_, "commit", side_effect=IntegrityError("INSERT", {}, duplicate)):
+            response = self.client.post("/auth/register", json={
+                "name": "Alice", "email": "alice@example.com", "password": "password123",
+            })
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "Email address already registered"})
+
+    def test_registration_unrelated_constraint_is_server_error(self):
+        from sqlalchemy.exc import IntegrityError
+
+        error = IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed: users.id"))
+        with patch.object(TestingSessionLocal.class_, "commit", side_effect=error):
+            response = self.client.post("/auth/register", json={
+                "name": "Alice", "email": "alice@example.com", "password": "password123",
+            })
+        self.assertEqual(response.status_code, 503)
+
     def test_auth_validation_profile_and_password(self):
         # Whitespace-only name must fail validation
         bad_reg = self.client.post(
