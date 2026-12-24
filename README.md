@@ -182,6 +182,23 @@ uploads. Existing numeric vector IDs remain searchable. New uploads and reindexe
 use versioned indexes, so an older backend cannot reliably search them after rollback.
 Use one backend instance with local Chroma storage.
 
+### On-demand AI diagnostics
+
+Leave `AI_DIAGNOSTIC_USER_IDS` empty to disable access. To enable it, set a
+comma-separated list of trusted existing account IDs and restart the API.
+Send `POST /diagnostics/ai` with a bearer token and no body. The normal email
+verification policy applies. A configured Groq call uses one daily attempt,
+even on failure. It sends only a fixed prompt, with no retries and a 10-second
+provider timeout. The first local embedding can take longer to load.
+
+HTTP 200 means a nonempty completion, a finite nonzero embedding and a
+successful search in the existing nonempty collection. No matching document
+is required. This does not measure answer quality. HTTP 503 reports degraded
+components. An empty collection needs indexed data, and `readable` means
+the count succeeded but the embedding was unavailable to test search.
+Missing credentials, restricted access and exhausted quota return 401, 403
+and 429 respectively. Use the passive routes for automatic monitoring.
+
 After deployment, check `GET /health`. The `railway_storage` field reports
 `configured` when both paths are writable under the detected volume during the check.
 Investigate any other value on Railway. Confirm persistence by querying a test
@@ -220,6 +237,7 @@ Only the routes in the first table are public.
 
 | Authenticated route | Purpose |
 |---|---|
+| `POST /diagnostics/ai` | Run active AI checks for designated operators |
 | `GET /auth/me` | Read the signed-in profile |
 | `GET /auth/usage` | Check document, storage and daily AI usage |
 | `PUT /auth/profile` | Update the display name |

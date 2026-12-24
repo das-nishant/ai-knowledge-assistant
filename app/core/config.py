@@ -6,6 +6,10 @@ load_dotenv()
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
 
+AI_DIAGNOSTIC_USER_IDS = {
+    value.strip() for value in os.getenv("AI_DIAGNOSTIC_USER_IDS", "").split(",") if value.strip()
+}
+
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 DATABASE_URL = os.getenv("DATABASE_URL")
