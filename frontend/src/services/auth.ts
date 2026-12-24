@@ -20,7 +20,7 @@ export const authService = {
   },
 
   async getMe(): Promise<User> {
-    const response = await api.get<User>('/auth/me');
+    const response = await api.get<User>('/auth/me', { timeout: 15000 });
     return response.data;
   },
 

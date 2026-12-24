@@ -78,3 +78,24 @@ test('expired credentials clear the session on a public page', async ({ page }) 
   await expect(page).toHaveURL(/verify-email$/);
   expect(await page.evaluate(() => localStorage.getItem('user'))).toBeNull();
 });
+
+for (const failure of ['offline', '503']) {
+  test('session survives ' + failure + ' and recovers on retry', async ({ page }) => {
+    const { email } = await register(page);
+    const stored = () => page.evaluate(() => [localStorage.getItem('token'), localStorage.getItem('user')]);
+    const before = await stored();
+    await page.goto('about:blank');
+    await page.route('**/auth/me', route => failure === 'offline'
+      ? route.abort('internetdisconnected')
+      : route.fulfill({ status: 503, json: { detail: 'Unavailable' } }));
+    await page.goto('/dashboard');
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeVisible();
+    expect(await stored()).toEqual(before);
+    await expect(page.getByText(email, { exact: true })).toHaveCount(0);
+    await page.unroute('**/auth/me');
+    await retry.click();
+    await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+}
