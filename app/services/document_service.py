@@ -42,7 +42,7 @@ def publish_index(db: Session, doc: Document, pages: list, prepare):
     # UPDATE takes a write lock even on SQLite, where FOR UPDATE is ignored.
     changed = db.query(Document).filter_by(
         id=document_id, user_id=doc.user_id, filepath=doc.filepath,
-        status=doc.status, index_key=doc.index_key,
+        status=doc.status, index_key=doc.index_key, index_owner=doc.index_owner,
         vector_collection_id=doc.vector_collection_id,
     ).update({Document.index_key: key}, synchronize_session=False)
     if not changed:
@@ -51,6 +51,8 @@ def publish_index(db: Session, doc: Document, pages: list, prepare):
     doc = db.get(Document, document_id)
     store = write()
     doc.vector_collection_id = doc.vector_collection_id or str(store._collection.id)
+    doc.index_owner = None
+    doc.index_heartbeat = None
     doc.status = "indexed"
     doc.page_count = len(pages)
     # Never delete the previous vectors until the new key has committed.

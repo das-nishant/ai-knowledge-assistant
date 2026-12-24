@@ -32,6 +32,8 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.scalar(text("SELECT filename FROM documents")), "a.pdf")
             columns = {c["name"]: c for c in inspect(connection).get_columns("documents")}
             self.assertIn("index_key", columns)
+            self.assertIn("index_owner", columns)
+            self.assertIn("index_heartbeat", columns)
             self.assertFalse(columns["user_id"]["nullable"])
             self.assertIn("ix_documents_user_status", {i["name"] for i in inspect(connection).get_indexes("documents")})
 

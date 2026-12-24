@@ -90,6 +90,10 @@ class PostgresSmoke(unittest.TestCase):
                         with SessionLocal.begin() as other:
                             row = other.query(Document).with_for_update(nowait=True).one()
                             row.folder = "Moved"
+                        with SessionLocal() as contender:
+                            self.assertIsNone(document.index_jobs.claim(
+                                contender, kwargs["document_id"], kwargs["user_id"], str(path)
+                            ))
                         return lambda: None
 
                     index.side_effect = prepare

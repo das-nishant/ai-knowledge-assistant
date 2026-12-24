@@ -84,3 +84,34 @@ class RecoveryTests(unittest.TestCase):
             run.side_effect = None
             document.process_indexing_background("demo.txt", 1, 7, "demo.txt", recovery=True)
             self.assertEqual(run.call_count, 2)
+
+    def test_expired_claim_can_be_recovered_but_old_worker_cannot_finish(self):
+        from unittest.mock import Mock
+        from app.services import document_service, index_jobs
+
+        fixtures.Base.metadata.drop_all(fixtures.TEST_ENGINE)
+        fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
+        sessions = fixtures.TestingSessionLocal
+        with sessions() as db:
+            db.add(Document(id=1, user_id=1, filename="a.txt", filepath="a.txt",
+                            status="processing", vector_collection_id="test"))
+            db.commit()
+            old = index_jobs.claim(db, 1, 1, "a.txt")
+            self.assertFalse(db.in_transaction())
+            self.assertTrue(index_jobs.renew(sessions, old))
+            self.assertIsNone(index_jobs.claim(db, 1, 1, "a.txt"))
+            db.query(Document).update({Document.index_heartbeat:
+                                      datetime.now(timezone.utc) - timedelta(hours=1)})
+            db.commit()
+            new = index_jobs.claim(db, 1, 1, "a.txt")
+            self.assertNotEqual(old.index_owner, new.index_owner)
+            self.assertFalse(index_jobs.renew(sessions, old))
+            index_jobs.release(db, old, failed_pages=0)
+            prepare = Mock()
+            with self.assertRaises(document_service.StaleIndex):
+                document_service.publish_index(db, old, [1], prepare)
+            prepare.return_value.assert_not_called()
+            published = document_service.publish_index(db, new, [1], prepare)
+            self.assertEqual(published.status, "indexed")
+            self.assertIsNone(published.index_owner)
+            self.assertIsNone(published.index_heartbeat)
