@@ -1,5 +1,5 @@
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -8,21 +8,25 @@ from app.core.security import decode_access_token
 from app.repositories.user_repository import get_user_by_id
 from app.models.user import User
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
+bearer_scheme = HTTPBearer(
+    bearerFormat="JWT",
+    description="Run POST /auth/login with JSON first. Paste only the access_token value, without quotes or the Bearer prefix.",
+    auto_error=False,
+)
 
 
 def get_current_user(
-    token: str | None = Depends(oauth2_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    if not token:
+    if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication token missing",
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    payload = decode_access_token(token)
+    payload = decode_access_token(credentials.credentials)
     if not payload or "sub" not in payload or payload.get("purpose") not in (None, "access"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

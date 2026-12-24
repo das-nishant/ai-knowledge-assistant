@@ -198,6 +198,12 @@ does not verify live inference, mail delivery or vector search quality.
 The running API publishes [Swagger UI](http://localhost:8000/docs) and
 `/openapi.json`. Send `Authorization: Bearer <access_token>` on authenticated
 requests. Registration and login accept JSON and return a user and access token.
+To test in Swagger UI, expand `POST /auth/login`, select **Try it out**, enter
+your test email and password as JSON, then select **Execute**. Copy the
+`access_token` value without quotes. Click **Authorize**, paste the token alone
+in **Value**, then select **Authorize** and **Close**. Run `GET /auth/me` to
+check your profile. Swagger adds the Bearer prefix automatically.
+
 Only the routes in the first table are public.
 
 | Public route | Purpose |
