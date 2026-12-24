@@ -2,6 +2,9 @@ from datetime import datetime, timedelta, timezone
 import logging
 import os
 from pathlib import Path
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from threading import Lock
 from uuid import uuid4
 from app.api.deps import get_ai_user
@@ -19,7 +22,7 @@ from app.core.config import (
 )
 from app.core.database import get_db, SessionLocal
 from app.api.pagination import Pagination
-from app.services import document_service
+from app.services import document_service, index_jobs
 from app.services.usage_service import enforce_document_quota, enforce_query_quota, reserve_generation
 from app.api.deps import get_current_user
 from app.models.user import User
@@ -64,6 +67,16 @@ def _parse_document(file_path: str):
     return load_pdf(file_path)
 
 
+# Both fresh uploads and recovery use the same bounded worker pool.
+_index_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="index")
+
+
+async def _enqueue_upload(**kwargs):
+    await asyncio.get_running_loop().run_in_executor(
+        _index_pool, partial(process_indexing_background, **kwargs)
+    )
+
+
 _active_jobs: set[tuple[int, str]] = set()
 _jobs_lock = Lock()
 
@@ -92,14 +105,11 @@ def process_indexing_background(
 def _index_upload(file_path: str, user_id: int, document_id: int, recovery: bool):
     db = SessionLocal()
     page_count = 0
+    doc = None
     try:
-        # Skip rows already locked by a publisher during recovery.
-        doc = db.query(Document).filter_by(
-            id=document_id, user_id=user_id, status="processing"
-        ).with_for_update(skip_locked=recovery).first()
-        if not doc or doc.status != "processing" or doc.filepath != file_path:
+        doc = index_jobs.claim(db, document_id, user_id, file_path)
+        if doc is None:
             return
-        document_service.release_for_indexing(db, doc)
         if recovery:
             # Missing mounts and transient IO failures are retryable. Never
             # initialize a replacement collection or expose storage paths.
@@ -112,20 +122,19 @@ def _index_upload(file_path: str, user_id: int, document_id: int, recovery: bool
                     raise ConnectionError
             except (OSError, ValueError) as exc:
                 failure("index_recovery_deferred", exc, document_id)
+                index_jobs.release(db, doc)
                 return
-        parsed_docs = _parse_document(file_path)
-        page_count = len(parsed_docs) if parsed_docs else 0
-        document_service.publish_index(db, doc, parsed_docs, prepare_index)
+        with index_jobs.heartbeat(SessionLocal, doc):
+            parsed_docs = _parse_document(file_path)
+            page_count = len(parsed_docs) if parsed_docs else 0
+            document_service.publish_index(db, doc, parsed_docs, prepare_index)
     except document_service.StaleIndex:
         return
     except Exception as e:
         failure("index_failed", e, document_id)
         db.rollback()
-        # A delete or reindex may have completed while the lock was released.
-        db.query(Document).filter_by(id=document_id, user_id=user_id, filepath=file_path, status="processing").update(
-            {"status": "failed", "page_count": page_count}
-        )
-        db.commit()
+        if doc is not None:
+            index_jobs.release(db, doc, failed_pages=page_count)
     finally:
         db.close()
 
@@ -136,10 +145,11 @@ def resume_indexing(cursor: int = 0, batch_size: int = 5) -> int:
     with SessionLocal() as db:
         jobs = db.query(Document.id, Document.user_id, Document.filepath, Document.filename).filter(
             Document.status == "processing", Document.uploaded_at < cutoff,
-            Document.user_id.isnot(None), Document.id > cursor,
+            Document.user_id.isnot(None), Document.id > cursor, index_jobs.available(db),
         ).order_by(Document.id).limit(batch_size).all()
     for job in jobs:
-        process_indexing_background(job.filepath, job.user_id, job.id, job.filename, recovery=True)
+        _index_pool.submit(process_indexing_background, job.filepath, job.user_id,
+                           job.id, job.filename, recovery=True).result()
     return jobs[-1].id if len(jobs) == batch_size else 0
 
 
@@ -286,7 +296,7 @@ def upload_document(
     # Never unlink after sending COMMIT without reconciling the database first.
     db.commit()
     background_tasks.add_task(
-        process_indexing_background,
+        _enqueue_upload,
         file_path=str(file_path),
         user_id=user_id,
         document_id=response.id,
@@ -366,7 +376,7 @@ def ingest_url_document(
 
     db.commit()
     background_tasks.add_task(
-        process_indexing_background,
+        _enqueue_upload,
         file_path=str(file_path),
         user_id=user_id,
         document_id=response.id,

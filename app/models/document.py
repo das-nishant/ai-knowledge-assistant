@@ -22,6 +22,8 @@ class Document(Base):
     page_count = Column(Integer, nullable=True, default=0)
     vector_collection_id = Column(String, nullable=True)
     status = Column(String, default="indexed")
+    index_owner = Column(String(32), nullable=True)
+    index_heartbeat = Column(DateTime(timezone=True), nullable=True)
     index_key = Column(String, nullable=True)
     folder = Column(String, nullable=True)
     uploaded_at = Column(
