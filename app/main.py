@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.migrations import migrate
 from sqlalchemy.orm import Session
 
+from app.api.diagnostics import router as diagnostics_router
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.document import router as document_router, retry_pending_deletions, resume_indexing
@@ -129,6 +130,7 @@ async def unhandled_error(request: Request, exc: Exception):
 
 # Register Routers
 app.include_router(auth_router)
+app.include_router(diagnostics_router)
 app.include_router(chat_router)
 app.include_router(document_router)
 app.include_router(search_router)
