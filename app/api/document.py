@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
-from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_ai_user
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
@@ -205,9 +204,11 @@ def _lock_upload_capacity(db: Session, user_id: int, size: int):
     enforce_document_quota(db, user_id, size)
 
 
+# FastAPI runs synchronous routes in workers. Keep disk I/O and SQL lock waits
+# off the event loop for both file uploads and URL imports.
 @router.post("/upload", response_model=DocumentResponse)
 @router.post("/upload/", response_model=DocumentResponse)
-async def upload_document(
+def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     folder: str | None = Form(None),
@@ -241,7 +242,7 @@ async def upload_document(
         user_upload_dir.mkdir(parents=True, exist_ok=True)
         with file_path.open("xb") as buffer:
             created = True
-            while chunk := await file.read(CHUNK_READ_SIZE):
+            while chunk := file.file.read(CHUNK_READ_SIZE):
                 file_size += len(chunk)
                 if file_size > MAX_UPLOAD_SIZE_BYTES:
                     raise HTTPException(
@@ -253,7 +254,7 @@ async def upload_document(
             raise HTTPException(400, "Uploaded file is empty (0 bytes).")
 
         clean_folder = _clean_folder_name(folder)
-        collection_id = await run_in_threadpool(upload_collection_id)
+        collection_id = upload_collection_id()
         _lock_upload_capacity(db, user_id, file_size)
         document = create_document(
             vector_collection_id=collection_id,
@@ -297,7 +298,7 @@ async def upload_document(
 
 @router.post("/from-url", response_model=DocumentResponse)
 @router.post("/from-url/", response_model=DocumentResponse)
-async def ingest_url_document(
+def ingest_url_document(
     request: DocumentUrlRequest,
     background_tasks: BackgroundTasks,
     current_user: User = Depends(get_ai_user),
@@ -307,7 +308,7 @@ async def ingest_url_document(
     enforce_document_quota(db, user_id)
     db.rollback()
     try:
-        clean_filename, text_content = await run_in_threadpool(fetch_url_document, request.url)
+        clean_filename, text_content = fetch_url_document(request.url)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
@@ -335,7 +336,7 @@ async def ingest_url_document(
             buffer.write(encoded)
 
         clean_folder = _clean_folder_name(request.folder)
-        collection_id = await run_in_threadpool(upload_collection_id)
+        collection_id = upload_collection_id()
         _lock_upload_capacity(db, user_id, len(encoded))
         document = create_document(
             vector_collection_id=collection_id,
