@@ -26,8 +26,10 @@ its claim every minute. After five minutes without renewal another worker can
 take over. The previous worker cannot publish results or record a failure after
 takeover. A long outage can still cause repeated computation.
 
-PostgreSQL scans for interrupted uploads every minute, in batches of five.
-SQLite supports the ownership checks but has no automatic recovery scan.
+PostgreSQL and file-backed SQLite scan for interrupted uploads on startup
+and a minute after each batch of up to five. Uploads must be over five minutes
+old and have no recent heartbeat. Missing files or unavailable collections
+defer recovery until storage returns. In-memory SQLite skips automatic recovery.
 Keep one application instance with local Chroma storage. These database claims
 do not make independent local vector stores interchangeable. Manual reindex
 requests retain their separate version check.

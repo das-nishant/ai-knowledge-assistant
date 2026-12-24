@@ -76,7 +76,11 @@ async def lifespan(app: FastAPI):
     async with anyio.create_task_group() as tasks:
         tasks.start_soon(_maintenance_loop, retry_upload_cleanup)
         tasks.start_soon(_maintenance_loop, retry_pending_deletions)
-        if engine.dialect.name == "postgresql":
+        # In-memory SQLite cannot survive restarts and may be thread-local.
+        if engine.dialect.name == "postgresql" or (
+            engine.dialect.name == "sqlite" and engine.url.database not in (None, "", ":memory:")
+            and engine.url.query.get("mode") != "memory"
+        ):
             tasks.start_soon(_maintenance_loop, resume_indexing)
         tasks.start_soon(_maintenance_loop, retry_retired_vectors)
         try:
