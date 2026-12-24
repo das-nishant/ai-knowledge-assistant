@@ -40,6 +40,7 @@ export const Documents: React.FC = () => {
     isLoading,
     isUploading,
     error,
+    listFailed,
     clearError,
     fetchDocuments,
     fetchStats,
@@ -544,6 +545,13 @@ export const Documents: React.FC = () => {
           <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-sm flex items-center justify-center gap-2">
             <span className="w-4 h-4 border-2 border-indigo-500 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
             Loading documents...
+          </div>
+        ) : listFailed && visibleDocuments.length === 0 ? (
+          <div className="p-12 text-center text-sm">
+            Could not load documents.{' '}
+            <button className="underline" onClick={() => fetchDocuments(undefined, 0, true)}>
+              Retry
+            </button>
           </div>
         ) : visibleDocuments.length === 0 ? (
           <div className="p-12 text-center text-slate-500 dark:text-slate-400 space-y-3">
