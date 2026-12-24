@@ -73,8 +73,8 @@ async def _maintenance_loop(scan):
 async def lifespan(app: FastAPI):
     await anyio.to_thread.run_sync(_init_database)
     async with anyio.create_task_group() as tasks:
-        tasks.start_soon(_maintenance_loop, retry_pending_deletions)
         tasks.start_soon(_maintenance_loop, retry_upload_cleanup)
+        tasks.start_soon(_maintenance_loop, retry_pending_deletions)
         if engine.dialect.name == "postgresql":
             tasks.start_soon(_maintenance_loop, resume_indexing)
         try:
