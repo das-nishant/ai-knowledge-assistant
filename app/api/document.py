@@ -203,7 +203,7 @@ def get_stats(
     return document_service.get_stats(db, current_user.id)
 
 
-def _lock_upload_capacity(db: Session, user_id: int, size: int):
+def _lock_upload_account(db: Session, user_id: int):
     # Hold the write lock through the insert and commit. All external work
     # and awaits must finish before this check.
     account = db.query(User).filter(User.id == user_id)
@@ -211,7 +211,49 @@ def _lock_upload_capacity(db: Session, user_id: int, size: int):
         account.update({User.name: User.name}, synchronize_session=False)
     else:
         account.with_for_update().one()
+
+
+def _lock_upload_capacity(db: Session, user_id: int, size: int):
+    _lock_upload_account(db, user_id)
     enforce_document_quota(db, user_id, size)
+
+
+def _resolve_upload(marker: Path):
+    # The account lock waits for any uncertain commit to finish on the server.
+    path = marker.with_suffix("")
+    if (not path.parent.name.isdecimal() or path.parent.is_symlink()
+            or path.suffix not in SUPPORTED_EXTENSIONS or len(path.stem) != 32
+            or any(c not in "0123456789abcdef" for c in path.stem)):
+        return
+    with SessionLocal() as check:
+        _lock_upload_account(check, int(path.parent.name))
+        if not check.query(Document.id).filter_by(filepath=str(path)).first():
+            path.unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
+
+
+def retry_upload_cleanup(cursor=0):
+    for marker in Path(UPLOAD_DIR).glob("*/*.unconfirmed"):
+        try:
+            _resolve_upload(marker)
+        except Exception as exc:
+            failure("upload_cleanup_pending", exc)
+    return 0
+
+
+def _commit_upload(db: Session, path: Path):
+    try:
+        db.commit()
+    except Exception:
+        marker = path.with_name(path.name + ".unconfirmed")
+        try:
+            marker.touch()
+            db.rollback()
+            _resolve_upload(marker)
+        except Exception as exc:
+            # Keep the file for retry when ownership is unknown.
+            failure("upload_cleanup_pending", exc)
+        raise
 
 
 # FastAPI runs synchronous routes in workers. Keep disk I/O and SQL lock waits
@@ -294,7 +336,7 @@ def upload_document(
 
     # A lost commit acknowledgement can mean SQL already owns this file.
     # Never unlink after sending COMMIT without reconciling the database first.
-    db.commit()
+    _commit_upload(db, file_path)
     background_tasks.add_task(
         _enqueue_upload,
         file_path=str(file_path),
@@ -374,7 +416,7 @@ def ingest_url_document(
             except OSError as exc:
                 failure("url_upload_cleanup_failed", exc)
 
-    db.commit()
+    _commit_upload(db, file_path)
     background_tasks.add_task(
         _enqueue_upload,
         file_path=str(file_path),

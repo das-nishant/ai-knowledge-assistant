@@ -80,3 +80,39 @@ class UploadTests(unittest.TestCase):
                                       files={"file": ("notes.txt", b"abc", "text/plain")})
             self.assertEqual(result.status_code, 413)
             self.assertEqual(list(Path(folder).rglob("*.txt")), [])
+
+    def test_commit_failure_reconciles_upload_and_url(self):
+        from contextlib import nullcontext
+        from sqlalchemy.exc import OperationalError
+
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, _ = case._register_and_auth_headers()
+        session = fixtures.TestingSessionLocal.class_
+        commit = session.commit
+
+        def fail(db):
+            if persisted:
+                commit(db)
+            raise OperationalError("COMMIT", {}, Exception("disconnected"))
+
+        for persisted in (False, True):
+            for source in ("upload", "from-url"):
+                with self.subTest(source=source, persisted=persisted), TemporaryDirectory() as folder, \
+                     patch.object(document, "UPLOAD_DIR", folder), \
+                     patch.object(document, "upload_collection_id", return_value="test"), \
+                     patch.object(document, "fetch_url_document", return_value=("demo.txt", "abc")), \
+                     patch.object(session, "commit", fail):
+                    data = ({"files": {"file": ("demo.txt", b"abc", "text/plain")}}
+                            if source == "upload" else {"json": {"url": "https://example.org"}})
+                    outage = (patch.object(document, "SessionLocal", side_effect=RuntimeError)
+                              if source == "from-url" else nullcontext())
+                    with outage:
+                        response = case.client.post("/documents/" + source, headers=headers, **data)
+                    self.assertEqual(response.status_code, 503)
+                    if source == "from-url":
+                        self.assertEqual(len(list(Path(folder).rglob("*.unconfirmed"))), 1)
+                        document.retry_upload_cleanup()
+                    self.assertFalse(list(Path(folder).rglob("*.unconfirmed")))
+                    self.assertEqual(len(list(Path(folder).rglob("*.txt"))), int(persisted))
