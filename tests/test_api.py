@@ -107,6 +107,28 @@ class ApiIntegrationTests(unittest.TestCase):
         token = res.json()["access_token"]
         return {"Authorization": f"Bearer {token}"}, res.json()["user"]
 
+    def test_swagger_bearer_with_json_login(self):
+        schema = self.client.get("/openapi.json").json()
+        scheme = schema["components"]["securitySchemes"]["HTTPBearer"]
+        self.assertEqual((scheme["type"], scheme["scheme"], scheme["bearerFormat"]),
+                         ("http", "bearer", "JWT"))
+        paths = schema["paths"]
+        self.assertFalse(paths["/auth/login"]["post"].get("security"))
+        for path, method in (("/auth/me", "get"), ("/auth/profile", "put"), ("/chat", "post")):
+            self.assertEqual(paths[path][method]["security"], [{"HTTPBearer": []}])
+
+        _, user = self._register_and_auth_headers()
+        login = self.client.post("/auth/login", json={"email": user["email"], "password": "password123"})
+        self.assertEqual(login.status_code, 200)
+        token = login.json()["access_token"]
+        profile = self.client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(profile.status_code, 200)
+        self.assertEqual(profile.json()["id"], user["id"])
+        for headers in ({}, {"Authorization": "Basic abc"}, {"Authorization": "Bearer invalid"}):
+            denied = self.client.get("/auth/me", headers=headers)
+            self.assertEqual(denied.status_code, 401)
+            self.assertEqual(denied.headers["WWW-Authenticate"], "Bearer")
+
     def test_chat_rejects_stale_ids_and_rolls_back_failures(self):
         from sqlalchemy.exc import SQLAlchemyError
         from app.models import Conversation, Message
