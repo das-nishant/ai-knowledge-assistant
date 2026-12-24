@@ -1,5 +1,6 @@
 """Vector store utilities for the RAG pipeline."""
 import os
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 from langchain_chroma import Chroma
@@ -24,7 +25,12 @@ def get_vectorstore():
     )
 
 
-def create_vectorstore(
+def create_vectorstore(*args, **kwargs):
+    """Convenience entry point for callers without a SQL publication step."""
+    return prepare_index(*args, **kwargs)()
+
+
+def prepare_index(
     file_path: str,
     user_id: int | None = None,
     document_id: int | None = None,
@@ -81,13 +87,22 @@ def create_vectorstore(
     vectorstore = get_vectorstore()
     if expected_collection and str(vectorstore._collection.id) != expected_collection:
         raise RuntimeError("Unexpected vector collection")
+    texts = [chunk.page_content for chunk in chunks]
+    vectors = vectorstore.embeddings.embed_documents(texts)
+    return partial(_write_index, vectorstore, document_id, texts, vectors,
+                   [chunk.metadata for chunk in chunks], retire_after_commit)
+
+
+def _write_index(vectorstore, document_id, texts, vectors, metadata, retire_after_commit):
     # Keep the previous index until every replacement chunk has been written.
     old_ids = []
     if document_id is not None:
         old_ids = vectorstore.get(where={"document_id": int(document_id)}, include=[])["ids"]
-    new_ids = [str(uuid4()) for _ in chunks]
+    new_ids = [str(uuid4()) for _ in texts]
     try:
-        vectorstore.add_documents(documents=chunks, ids=new_ids)
+        vectorstore._collection.upsert(
+            documents=texts, embeddings=vectors, metadatas=metadata, ids=new_ids,
+        )
         if retire_after_commit is not None:
             retire_after_commit.extend(old_ids)
         elif old_ids:

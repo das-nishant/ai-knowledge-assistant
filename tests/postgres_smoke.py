@@ -79,13 +79,24 @@ class PostgresSmoke(unittest.TestCase):
                 owner.query(Document).with_for_update().one()
                 with patch.object(document, "collection_available", return_value=True), \
                      patch.object(document, "load_pdf", return_value=[1]), \
-                     patch.object(document, "create_vectorstore") as index:
+                     patch.object(document, "prepare_index") as index:
                     document.resume_indexing()
                     index.assert_not_called()
                     owner.rollback()
+
+                    def prepare(**kwargs):
+                        # A separate connection must be able to edit the row
+                        # during embedding preparation, without waiting.
+                        with SessionLocal.begin() as other:
+                            row = other.query(Document).with_for_update(nowait=True).one()
+                            row.folder = "Moved"
+                        return lambda: None
+
+                    index.side_effect = prepare
                     document.resume_indexing()
                     index.assert_called_once()
                     self.assertEqual(owner.query(Document).one().status, "indexed")
+                    self.assertEqual(owner.query(Document).one().folder, "Moved")
             from concurrent.futures import ThreadPoolExecutor
             from fastapi import HTTPException
             from app.services import usage_service as limits

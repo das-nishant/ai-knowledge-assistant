@@ -209,7 +209,7 @@ class NewFeaturesTests(unittest.TestCase):
 
         with patch("app.api.document.load_document", return_value=[]), \
              patch("app.api.document.upload_collection_id", return_value="col1"), \
-             patch("app.api.document.create_vectorstore"):
+             patch("app.api.document.prepare_index"):
             up = self.client.post(
                 "/documents/upload",
                 files={"file": ("notes.md", b"# Heading\n\nBody text.", "text/markdown")},

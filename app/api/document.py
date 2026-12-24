@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import os
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_ai_user
@@ -33,7 +34,7 @@ from app.rag.loader import (
 )
 from app.rag.web_loader import fetch_url_document
 from app.rag.vectorstore import (
-    collection_available, create_vectorstore, delete_document_vectors, legacy_collection_id, upload_collection_id,
+    collection_available, prepare_index, delete_document_vectors, legacy_collection_id, upload_collection_id,
 )
 from app.repositories.document_repository import (
     create_document,
@@ -64,6 +65,10 @@ def _parse_document(file_path: str):
     return load_pdf(file_path)
 
 
+_active_jobs: set[tuple[int, str]] = set()
+_jobs_lock = Lock()
+
+
 def process_indexing_background(
     file_path: str,
     user_id: int,
@@ -71,16 +76,31 @@ def process_indexing_background(
     filename: str,
     *, recovery: bool = False,
 ):
-    """Background task to parse PDF and index vectors into ChromaDB without blocking HTTP upload."""
+    # Recovery scans may encounter a slow upload after the five-minute cutoff.
+    # Cross-process races are settled by the conditional publication update.
+    job = (document_id, file_path)
+    with _jobs_lock:
+        if job in _active_jobs:
+            return
+        _active_jobs.add(job)
+    try:
+        _index_upload(file_path, user_id, document_id, recovery)
+    finally:
+        with _jobs_lock:
+            _active_jobs.remove(job)
+
+
+def _index_upload(file_path: str, user_id: int, document_id: int, recovery: bool):
     db = SessionLocal()
     page_count = 0
     try:
-        # Serialize with delete and reindex, including jobs queued before deletion.
+        # Skip rows already locked by a publisher during recovery.
         doc = db.query(Document).filter_by(
             id=document_id, user_id=user_id, status="processing"
         ).with_for_update(skip_locked=recovery).first()
-        if not doc or doc.status != "processing":
+        if not doc or doc.status != "processing" or doc.filepath != file_path:
             return
+        document_service.release_for_indexing(db, doc)
         if recovery:
             # Missing mounts and transient IO failures are retryable. Never
             # initialize a replacement collection or expose storage paths.
@@ -96,12 +116,14 @@ def process_indexing_background(
                 return
         parsed_docs = _parse_document(file_path)
         page_count = len(parsed_docs) if parsed_docs else 0
-        document_service.publish_index(db, doc, parsed_docs, create_vectorstore)
+        document_service.publish_index(db, doc, parsed_docs, prepare_index)
+    except document_service.StaleIndex:
+        return
     except Exception as e:
         failure("index_failed", e, document_id)
         db.rollback()
         # A delete or reindex may have completed while the lock was released.
-        db.query(Document).filter_by(id=document_id, user_id=user_id, status="processing").update(
+        db.query(Document).filter_by(id=document_id, user_id=user_id, filepath=file_path, status="processing").update(
             {"status": "failed", "page_count": page_count}
         )
         db.commit()
@@ -568,18 +590,22 @@ def reindex_document(
     current_user: User = Depends(get_ai_user),
     db: Session = Depends(get_db),
 ):
-    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id, lock=True)
+    doc = get_document_by_id(db=db, document_id=document_id, user_id=current_user.id)
     if doc and doc.status == "deleting":
         raise HTTPException(409, "Deletion pending. Retry deletion.")
     if doc and doc.status == "processing":
         raise HTTPException(409, "Indexing in progress.")
+    if doc:
+        document_service.release_for_indexing(db, doc)
     if not doc or not os.path.exists(doc.filepath):
         raise HTTPException(404, "Document file not found")
 
     try:
         parsed_docs = _parse_document(doc.filepath)
-        updated = document_service.publish_index(db, doc, parsed_docs, create_vectorstore)
+        updated = document_service.publish_index(db, doc, parsed_docs, prepare_index)
         return DocumentResponse.model_validate(updated)
+    except document_service.StaleIndex as exc:
+        raise HTTPException(409, "Document changed during indexing. Refresh and retry.") from exc
     except Exception as e:
         failure("reindex_failed", e, document_id)
         db.rollback()
