@@ -115,3 +115,66 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(published.status, "indexed")
             self.assertIsNone(published.index_owner)
             self.assertIsNone(published.index_heartbeat)
+
+    def test_retired_vectors_survive_failure_and_retry_in_new_session(self):
+        from chroma_fixture import temporary_chroma
+        from langchain_core.documents import Document as Page
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from app.rag import vectorstore
+        from app.services import document_service
+
+        fixtures.Base.metadata.drop_all(fixtures.TEST_ENGINE)
+        fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
+        with temporary_chroma() as folder, patch.object(vectorstore, "CHROMA_PERSIST_DIR", folder), \
+             patch.object(vectorstore, "get_embedding_model", return_value=DeterministicFakeEmbedding(size=32)):
+            store = vectorstore.create_vectorstore(
+                "a.txt", 1, 1, index_key="old", documents=[Page(page_content="old text")])
+            collection = str(store._collection.id)
+            old = store.get()["ids"]
+            with fixtures.TestingSessionLocal() as db:
+                doc = Document(id=1, user_id=1, filename="a.txt", filepath="a.txt",
+                               status="indexed", index_key="old", vector_collection_id=collection)
+                db.add(doc)
+                db.commit()
+                db.refresh(doc)
+                document_service.release_for_indexing(db, doc)
+                with patch.object(vectorstore, "_existing_collection", side_effect=OSError):
+                    saved = document_service.publish_index(
+                        db, doc, [Page(page_content="new text")], vectorstore.prepare_index)
+                self.assertEqual(saved.retired_vector_ids, old)
+                active = saved.index_key
+            current = store.get(where={"index_key": active})["ids"]
+            self.assertTrue(current)
+            for user, target, ids in [(1, "wrong", old), (2, collection, old), (1, collection, current)]:
+                with self.assertRaises(RuntimeError):
+                    vectorstore.remove_retired_vectors(1, user, target, active, ids)
+            self.assertCountEqual(store.get()["ids"], old + current)
+            document.retry_retired_vectors()
+            self.assertEqual(store.get()["ids"], current)
+            with fixtures.TestingSessionLocal() as db:
+                self.assertIsNone(db.get(Document, 1).retired_vector_ids)
+            vectorstore.remove_retired_vectors(1, 1, collection, active, old)
+            self.assertEqual(store.get()["ids"], current)
+
+    def test_older_cleanup_cannot_clear_a_newer_publication(self):
+        from app.services import document_service
+
+        fixtures.Base.metadata.drop_all(fixtures.TEST_ENGINE)
+        fixtures.Base.metadata.create_all(fixtures.TEST_ENGINE)
+        with fixtures.TestingSessionLocal.begin() as db:
+            db.add(Document(id=1, user_id=1, filename="a.txt", filepath="a.txt",
+                            status="indexed", index_key="first", vector_collection_id="col",
+                            retired_vector_ids=["old"]))
+
+        def publish_again(*args):
+            self.assertFalse(worker.in_transaction())
+            with fixtures.TestingSessionLocal.begin() as db:
+                doc = db.get(Document, 1)
+                doc.index_key = "second"
+                doc.retired_vector_ids = ["old", "first-chunk"]
+
+        with fixtures.TestingSessionLocal() as worker, patch.object(
+            document_service, "remove_retired_vectors", side_effect=publish_again
+        ):
+            document_service.cleanup_retired(worker, 1)
+            self.assertEqual(worker.get(Document, 1).retired_vector_ids, ["old", "first-chunk"])

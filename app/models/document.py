@@ -1,5 +1,6 @@
 from sqlalchemy import Index, Column, Integer, String, DateTime, ForeignKey
-from sqlalchemy.orm import relationship
+from sqlalchemy import JSON
+from sqlalchemy.orm import deferred, relationship
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -25,6 +26,7 @@ class Document(Base):
     index_owner = Column(String(32), nullable=True)
     index_heartbeat = Column(DateTime(timezone=True), nullable=True)
     index_key = Column(String, nullable=True)
+    retired_vector_ids = deferred(Column(JSON(none_as_null=True), nullable=True))
     folder = Column(String, nullable=True)
     uploaded_at = Column(
         DateTime(timezone=True),
