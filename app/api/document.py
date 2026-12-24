@@ -614,6 +614,18 @@ def _finish_deletion(db: Session, doc: Document):
     delete_document(db=db, document_id=doc.id, user_id=doc.user_id)
 
 
+def retry_retired_vectors(after_id: int = 0, batch_size: int = 25) -> int:
+    with SessionLocal() as db:
+        ids = [row.id for row in db.query(Document.id).filter(
+            Document.id > after_id, Document.status == "indexed",
+            Document.retired_vector_ids.isnot(None),
+        ).order_by(Document.id).limit(batch_size)]
+    for document_id in ids:
+        with SessionLocal() as db:
+            document_service.cleanup_retired(db, document_id)
+    return ids[-1] if len(ids) == batch_size else 0
+
+
 def retry_pending_deletions(after_id: int = 0, batch_size: int = 25) -> int:
     """Advance past failures so a broken file cannot starve later retries."""
     with SessionLocal() as db:

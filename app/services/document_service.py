@@ -6,6 +6,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models.document import Document
+from app.rag.vectorstore import remove_retired_vectors
 from app.schemas.document import DocumentStats
 
 
@@ -55,11 +56,29 @@ def publish_index(db: Session, doc: Document, pages: list, prepare):
     doc.index_heartbeat = None
     doc.status = "indexed"
     doc.page_count = len(pages)
-    # Never delete the previous vectors until the new key has committed.
+    # Each publication captures all existing IDs, including earlier failed cleanup.
+    doc.retired_vector_ids = retired or None
     db.commit()
     if retired:
-        try:
-            store.delete(ids=retired)
-        except Exception as exc:
-            failure("inactive_index_cleanup_failed", exc, document_id)
+        cleanup_retired(db, document_id)
     return doc
+
+
+def cleanup_retired(db: Session, document_id: int):
+    try:
+        job = db.query(
+            Document.user_id, Document.vector_collection_id, Document.index_key,
+            Document.retired_vector_ids,
+        ).filter_by(id=document_id, status="indexed").first()
+        db.rollback()  # No SQL transaction during external storage calls.
+        if not job or not job.retired_vector_ids:
+            return
+        remove_retired_vectors(document_id, job.user_id, job.vector_collection_id,
+                               job.index_key, job.retired_vector_ids)
+        # A newer publication owns its own cleanup list.
+        db.query(Document).filter_by(id=document_id, index_key=job.index_key).update(
+            {Document.retired_vector_ids: None}, synchronize_session=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        failure("inactive_index_cleanup_failed", exc, document_id)

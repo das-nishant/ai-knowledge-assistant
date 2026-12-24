@@ -123,6 +123,25 @@ def _existing_collection():
     )._collection
 
 
+def remove_retired_vectors(document_id, user_id, collection_id, active_key, ids):
+    """Check the exact pre-publication IDs without loading an embedding model."""
+    collection = _existing_collection()
+    if not active_key or str(collection.id) != collection_id:
+        raise RuntimeError("Cannot verify index identity")
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        rows = collection.get(ids=batch, include=["metadatas"])
+        if not rows["ids"]:
+            continue  # Already removed in an earlier attempt.
+        if any(not m or m.get("document_id") != document_id
+               or m.get("user_id") != user_id or m.get("index_key") == active_key
+               for m in rows["metadatas"]):
+            raise RuntimeError("Cannot verify retired vectors")
+        collection.delete(ids=rows["ids"])
+        if collection.get(ids=batch, include=[])["ids"]:
+            raise RuntimeError("Incomplete vector deletion")
+
+
 def collection_available(expected_id: str) -> bool:
     """An unattended retry must never initialize a replacement store."""
     try:

@@ -15,6 +15,7 @@ from app.core.migrations import migrate
 from sqlalchemy.orm import Session
 
 from app.api.diagnostics import router as diagnostics_router
+from app.api.document import retry_retired_vectors
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.document import router as document_router, retry_pending_deletions, resume_indexing, retry_upload_cleanup
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
         tasks.start_soon(_maintenance_loop, retry_pending_deletions)
         if engine.dialect.name == "postgresql":
             tasks.start_soon(_maintenance_loop, resume_indexing)
+        tasks.start_soon(_maintenance_loop, retry_retired_vectors)
         try:
             yield
         finally:

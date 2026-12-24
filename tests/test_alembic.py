@@ -34,6 +34,7 @@ class MigrationTests(unittest.TestCase):
             self.assertIn("index_key", columns)
             self.assertIn("index_owner", columns)
             self.assertIn("index_heartbeat", columns)
+            self.assertIsNone(connection.scalar(text("SELECT retired_vector_ids FROM documents")))
             self.assertFalse(columns["user_id"]["nullable"])
             self.assertIn("ix_documents_user_status", {i["name"] for i in inspect(connection).get_indexes("documents")})
 
