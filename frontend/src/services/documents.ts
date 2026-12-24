@@ -1,3 +1,4 @@
+import { sessionSignal } from './session';
 import { fetchPage } from './pagination';
 import { api } from './api';
 import type { Document, DocumentStats } from '../types';
@@ -8,18 +9,45 @@ export interface DocumentSummary {
   summary: string;
 }
 
+const LIBRARY_PAGE_SIZE = 100;
+
+async function readLibrary(search: string | undefined, signal: AbortSignal) {
+  const items: Document[] = [];
+  const seen = new Set<number>();
+  let total: number | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await fetchPage<Document>('/documents', items.length, search, LIBRARY_PAGE_SIZE);
+    signal.throwIfAborted();
+    total ??= page.total;
+    if (!Number.isSafeInteger(total) || total < 0 || page.total !== total ||
+        page.items.length !== Math.min(LIBRARY_PAGE_SIZE, total - items.length)) return null;
+    for (const doc of page.items) {
+      if (seen.has(doc.id)) return null;
+      seen.add(doc.id);
+      items.push(doc);
+    }
+  } while (items.length < total);
+  return { items, total };
+}
+
 export const documentService = {
   async getDocuments(search?: string, offset = 0, all = false) {
-    const page = await fetchPage<Document>('/documents', offset, search, all ? 100 : undefined);
-    // The chat selector needs every option even when the library spans several pages.
-    if (all) {
-      while (page.items.length < page.total) {
-        const next = await fetchPage<Document>('/documents', page.items.length, search, 100);
-        if (!next.items.length) break;
-        page.items.push(...next.items);
+    if (!all) return fetchPage<Document>('/documents', offset, search);
+
+    // A concurrent insertion and deletion can leave the total unchanged.
+    // Require matching ordered IDs across two complete multi-page reads.
+    const signal = sessionSignal();
+    let previous: number[] | undefined;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const page = await readLibrary(search, signal);
+      if (page && (page.total <= LIBRARY_PAGE_SIZE ||
+          (previous?.length === page.total && page.items.every((doc, i) => previous?.[i] === doc.id)))) {
+        return page;
       }
+      previous = page?.items.map(doc => doc.id);
     }
-    return page;
+    throw new Error('Document list changed during loading. Please retry.');
   },
 
   async getStats(): Promise<DocumentStats> {
