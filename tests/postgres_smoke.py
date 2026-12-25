@@ -40,6 +40,20 @@ class PostgresSmoke(unittest.TestCase):
             from fastapi import HTTPException
             from app.core.database import SessionLocal
             from app.services import usage_service
+            from app.services import auth_limits
+            from starlette.requests import Request
+
+            def reserve_login(index):
+                request = Request({"type": "http", "client": (f"192.0.2.{index}", 5000)})
+                with SessionLocal() as db:
+                    try:
+                        auth_limits.enforce(db, request, "login", "reader@example.org")
+                        return 200
+                    except HTTPException as exc:
+                        return exc.status_code
+
+            with patch.dict(auth_limits.LIMITS, login=(10, 2)), ThreadPoolExecutor(6) as workers:
+                self.assertEqual(sorted(workers.map(reserve_login, range(6))), [200, 200] + [429] * 4)
 
             def attempt(_):
                 with SessionLocal() as db:
