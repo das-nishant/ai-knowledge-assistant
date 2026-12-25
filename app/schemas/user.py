@@ -1,5 +1,32 @@
+import unicodedata
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+def _check_new_password(value: str) -> str:
+    # Normalize only for screening. The exact input is hashed and verified.
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    compact = "".join(ch for ch in normalized if ch.isalnum())
+    common = {"password", "letmein", "iloveyou", "qwerty", "qwertyuiop",
+              "administrator", "changeme", "welcome", "aiknowledgeassistant",
+              "correcthorsebatterystaple", "thisismypassword", "thisisapassword"}
+    stripped = normalized.strip()
+    repetitive = any(
+        stripped[n:] == stripped[:-n]
+        for n in range(1, len(stripped) // 2 + 1)
+    )
+    sequence = len(compact) >= 15 and any(
+        compact in pattern for pattern in ("1234567890" * 2, "0987654321" * 2,
+                                            "qwertyuiopasdfghjklzxcvbnm", "abcdefghijklmnopqrstuvwxyz")
+    )
+    if len(value.strip()) < 15 or repetitive or sequence or compact.rstrip("0123456789") in common:
+        raise ValueError("Choose a less predictable password with at least 15 characters.")
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=15, max_length=128), AfterValidator(_check_new_password)]
 
 
 def _validate_non_empty_name(value: str) -> str:
@@ -12,7 +39,7 @@ def _validate_non_empty_name(value: str) -> str:
 class UserRegister(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(..., min_length=6, max_length=128)
+    password: NewPassword
 
     @field_validator("name")
     @classmethod
@@ -43,7 +70,7 @@ class TokenResponse(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: NewPassword
 
 
 class UpdateProfileRequest(BaseModel):
@@ -61,7 +88,7 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=10)
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: NewPassword
 
 
 class VerifyEmailRequest(BaseModel):
