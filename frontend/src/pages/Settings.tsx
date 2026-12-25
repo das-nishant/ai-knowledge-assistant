@@ -1,3 +1,4 @@
+import { passwordLengthError, passwordHint } from '../utils/password';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
@@ -126,9 +127,10 @@ export const Settings: React.FC = () => {
       setPwMsg('Please fill in all password fields.');
       return;
     }
-    if (newPw.length < 6) {
+    const lengthError = passwordLengthError(newPw);
+    if (lengthError) {
       setPwStatus('err');
-      setPwMsg('New password must be at least 6 characters.');
+      setPwMsg(lengthError);
       return;
     }
     if (newPw !== confirmPw) {
@@ -434,7 +436,7 @@ export const Settings: React.FC = () => {
                 type={showNewPw ? 'text' : 'password'}
                 value={newPw}
                 onChange={(e) => setNewPw(e.target.value)}
-                placeholder="Min. 6 characters"
+                placeholder={passwordHint}
                 className={`${inputCls} pr-10`}
               />
               <button
