@@ -39,7 +39,7 @@ class AuthLimitTests(unittest.TestCase):
     def test_ip_limit_applies_across_emails_and_is_route_specific(self):
         with patch.dict(auth_limits.LIMITS, register=(1, 5)):
             self.case._register_and_auth_headers()
-            data = {"email": "other@example.com", "name": "Other", "password": "password123"}
+            data = {"email": "other@example.com", "name": "Other", "password": "orchard sparrow blue trail"}
             with patch("app.api.auth.hash_password") as hashed:
                 result = self.post("/auth/register", json=data, headers={"X-Forwarded-For": "192.0.2.1"})
                 self.assertEqual(result.status_code, 429)
