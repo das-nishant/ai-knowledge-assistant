@@ -2,7 +2,7 @@ from datetime import timedelta
 import logging
 import os
 from urllib.parse import quote
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import ENVIRONMENT, FRONTEND_URL
@@ -28,6 +28,7 @@ from app.schemas.user import (
 )
 from app.services.email_service import send_email, smtp_configured
 from app.services.usage_service import get_user_usage
+from app.services.auth_limits import enforce
 from app.api.deps import get_current_user
 from app.models.user import User
 
@@ -64,10 +65,12 @@ def _send_email_safe(to_email: str, subject: str, body: str) -> None:
 
 @router.post("/register", response_model=TokenResponse)
 def register(
+    request: Request,
     user_data: UserRegister,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
+    enforce(db, request, "register", user_data.email)
     user = None
     if get_user_by_email(db, email=user_data.email) is None:
         db.rollback()  # Release the read transaction before hashing.
@@ -100,7 +103,8 @@ def register(
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(credentials: UserLogin, db: Session = Depends(get_db)):
+def login(request: Request, credentials: UserLogin, db: Session = Depends(get_db)):
+    enforce(db, request, "login", credentials.email)
     user = get_user_by_email(db, email=credentials.email)
     if not user or not verify_password(credentials.password, user.hashed_password):
         raise HTTPException(
@@ -166,10 +170,12 @@ def change_password(
 
 @router.post("/forgot-password")
 def forgot_password(
+    request: Request,
     data: ForgotPasswordRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
+    enforce(db, request, "forgot", data.email)
     generic_message = "If an account with that email exists, a password reset link has been sent."
     user = get_user_by_email(db, email=data.email)
     if not user:
@@ -226,19 +232,24 @@ def reset_password(
 
 @router.post("/resend-verification")
 def resend_verification(
+    request: Request,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if current_user.is_verified:
         return {"message": "Your email is already verified.", "already_verified": True}
 
     verify_url = _build_verify_url(current_user)
+    email, name = current_user.email, current_user.name
+    db.rollback()
+    enforce(db, request, "resend", email)
     sent = False
     if smtp_configured():
         try:
             sent = send_email(
-                current_user.email,
+                email,
                 "Verify your AI Knowledge Assistant email",
-                f"Hi {current_user.name},\n\nClick the link below to verify your email address (valid for 24 hours):\n{verify_url}\n",
+                f"Hi {name},\n\nClick the link below to verify your email address (valid for 24 hours):\n{verify_url}\n",
             )
         except Exception as exc:
             logger.warning("Verification email failed (%s)", type(exc).__name__)
