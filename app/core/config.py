@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
 
 AI_DIAGNOSTIC_USER_IDS = {
     value.strip() for value in os.getenv("AI_DIAGNOSTIC_USER_IDS", "").split(",") if value.strip()
