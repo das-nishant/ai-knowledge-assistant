@@ -1,4 +1,6 @@
 import json
+import logging
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +9,37 @@ import test_api
 
 
 class EventTests(unittest.TestCase):
+    def test_raw_server_access_logs_are_suppressed(self):
+        with self.assertNoLogs("uvicorn.access", "INFO"):
+            logging.getLogger("uvicorn.access").info(
+                '%s - "%s %s HTTP/%s" %d', "127.0.0.1", "GET",
+                "/private-path?token=private-token", "1.1", 200,
+            )
+
+    def test_server_exception_keeps_type_without_private_details(self):
+        server = logging.getLogger("uvicorn.error")
+        with self.assertLogs(server, "INFO") as captured:
+            server.info("Application startup complete")
+            try:
+                raise ValueError("private-provider-message")
+            except ValueError as exc:
+                server.error("Exception in ASGI application", exc_info=exc)
+        output = " ".join(captured.output)
+        self.assertIn("Application startup complete", output)
+        self.assertIn("ValueError", output)
+        self.assertNotIn("private-", output)
+
+    def test_startup_error_does_not_print_database_details(self):
+        with patch.object(test_api.main_app, "migrate", side_effect=ValueError("private-sql")):
+            try:
+                test_api.main_app._init_database()
+            except RuntimeError:
+                output = traceback.format_exc()
+            else:
+                self.fail("Migration failure should stop startup")
+        self.assertIn("Database initialization failed (ValueError)", output)
+        self.assertNotIn("private-sql", output)
+
     def test_request_correlation_without_sensitive_payloads(self):
         case = test_api.ApiIntegrationTests()
         case.setUpClass()

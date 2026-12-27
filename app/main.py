@@ -23,7 +23,7 @@ from app.api.search import router as search_router
 
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
-from app.core.events import RequestLog
+from app.core.events import RequestLog, configure_server_logging
 from app.core.database import engine, get_db
 
 
@@ -55,9 +55,9 @@ def _init_database():
     """Create missing tables and auto-sync schema columns on app startup."""
     try:
         migrate(engine)
-    except Exception:
-        logging.getLogger(__name__).exception("Database initialization failed")
-        raise
+    except Exception as exc:
+        # Lifespan failures are also rendered as text by the ASGI server.
+        raise RuntimeError(f"Database initialization failed ({type(exc).__name__})") from None
 
 
 async def _maintenance_loop(scan):
@@ -89,6 +89,7 @@ async def lifespan(app: FastAPI):
             tasks.cancel_scope.cancel()
 
 
+configure_server_logging()
 app = FastAPI(
     title="AI Knowledge Assistant",
     description="Production RAG AI Knowledge Assistant API powered by FastAPI, ChromaDB, and Groq LLM",
