@@ -36,7 +36,7 @@ export const Register: React.FC = () => {
 
     try {
       const res = await authService.register(name, email, password);
-      loginStore(res.access_token, res.user);
+      loginStore(res.session_id, res.user);
       navigate('/dashboard');
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to create account. Please try again.');

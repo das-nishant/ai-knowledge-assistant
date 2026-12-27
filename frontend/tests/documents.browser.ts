@@ -7,7 +7,7 @@ test('search stays local and late summaries cannot overwrite the active PDF', as
   }));
   const release = Promise.withResolvers<void>();
   const searches: string[] = [];
-  await page.addInitScript(() => localStorage.setItem('token', 'browser-fixture'));
+  await page.addInitScript(() => localStorage.setItem('sessionId', 'browser-fixture'));
   await page.route('http://127.0.0.1:8198/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });

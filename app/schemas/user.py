@@ -35,6 +35,11 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class BrowserSessionResponse(BaseModel):
+    session_id: str
+    user: UserResponse
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

@@ -11,13 +11,14 @@ export function isPublicRoute(pathname = window.location.pathname): boolean {
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
 });
 
 api.interceptors.request.use((config) => {
   config.signal ??= sessionSignal();
-  const token = localStorage.getItem('token');
-  if (token && config.headers) {
-    config.headers.Authorization = `Bearer ${token}`;
+  const sessionId = localStorage.getItem('sessionId');
+  if (sessionId && !config.headers.has('X-Session-ID')) {
+    config.headers['X-Session-ID'] = sessionId;
   }
   return config;
 }, (error) => {
@@ -40,10 +41,10 @@ api.interceptors.response.use(
         : [];
       data.detail = messages.join(' ') || 'Please check the submitted information.';
     }
-    const activeToken = localStorage.getItem('token');
-    if (activeToken && error.config?.headers?.Authorization === `Bearer ${activeToken}` &&
+    const activeSessionId = localStorage.getItem('sessionId');
+    if (activeSessionId && error.config?.headers?.['X-Session-ID'] === activeSessionId &&
         error.config?.url !== '/auth/login' && !error.config?.signal?.aborted && error.response?.status === 401) {
-      localStorage.removeItem('token');
+      localStorage.removeItem('sessionId');
       localStorage.removeItem('user');
       if (!isPublicRoute()) {
         window.location.href = '/login';

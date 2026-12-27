@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test('history keeps the edited title after failure and retries', async ({ page }) => {
   let attempts = 0;
   let offline = false;
-  await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+  await page.addInitScript(() => localStorage.setItem('sessionId', 'fixture'));
   await page.route('http://127.0.0.1:8198/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });

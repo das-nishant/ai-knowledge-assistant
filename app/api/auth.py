@@ -2,11 +2,12 @@ from datetime import timedelta
 import logging
 import os
 from urllib.parse import quote
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.config import ENVIRONMENT, FRONTEND_URL
 from app.core.database import get_db
+from app.core.browser_session import clear_cookie, issue_session
 from app.core.security import (
     create_access_token,
     decode_access_token,
@@ -18,6 +19,7 @@ from app.schemas.user import (
     UserRegister,
     UserLogin,
     UserResponse,
+    BrowserSessionResponse,
     TokenResponse,
     ChangePasswordRequest,
     UpdateProfileRequest,
@@ -63,9 +65,10 @@ def _send_email_safe(to_email: str, subject: str, body: str) -> None:
         logger.warning("Failed to send email '%s' (%s)", subject, type(exc).__name__)
 
 
-@router.post("/register", response_model=TokenResponse)
+@router.post("/register", response_model=TokenResponse | BrowserSessionResponse)
 def register(
     request: Request,
+    response: Response,
     user_data: UserRegister,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -86,7 +89,6 @@ def register(
             detail="Email address already registered",
         )
     
-    access_token = create_access_token(data={"sub": str(user.id), "version": user.session_version})
     if smtp_configured():
         verify_url = _build_verify_url(user)
         background_tasks.add_task(
@@ -95,15 +97,12 @@ def register(
             "Verify your AI Knowledge Assistant email",
             f"Hi {user.name},\n\nVerify your email address using the link below (valid for 24 hours):\n{verify_url}\n",
         )
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer",
-        user=UserResponse.model_validate(user),
-    )
+    return {**issue_session(request, response, user.id, user.session_version),
+            "user": UserResponse.model_validate(user)}
 
 
-@router.post("/login", response_model=TokenResponse)
-def login(request: Request, credentials: UserLogin, db: Session = Depends(get_db)):
+@router.post("/login", response_model=TokenResponse | BrowserSessionResponse)
+def login(request: Request, response: Response, credentials: UserLogin, db: Session = Depends(get_db)):
     enforce(db, request, "login", credentials.email)
     user = get_user_by_email(db, email=credentials.email)
     if not user or not verify_password(credentials.password, user.hashed_password):
@@ -113,12 +112,13 @@ def login(request: Request, credentials: UserLogin, db: Session = Depends(get_db
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    access_token = create_access_token(data={"sub": str(user.id), "version": user.session_version})
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer",
-        user=UserResponse.model_validate(user),
-    )
+    return {**issue_session(request, response, user.id, user.session_version),
+            "user": UserResponse.model_validate(user)}
+
+
+@router.post("/logout", status_code=204)
+def logout(request: Request, response: Response):
+    clear_cookie(request, response)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -148,6 +148,8 @@ def update_profile(
 
 @router.put("/change-password")
 def change_password(
+    request: Request,
+    response: Response,
     data: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -163,9 +165,9 @@ def change_password(
     ).update({User.hashed_password: hash_password(data.new_password), User.session_version: version + 1})
     if not changed:
         raise HTTPException(409, "Password changed concurrently. Sign in again.")
-    token = create_access_token({"sub": str(current_user.id), "version": version + 1})
+    session = issue_session(request, response, current_user.id, version + 1)
     db.commit()
-    return {"message": "Password updated successfully", "access_token": token}
+    return {"message": "Password updated successfully", **session}
 
 
 @router.post("/forgot-password")

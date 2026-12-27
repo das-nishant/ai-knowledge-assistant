@@ -32,8 +32,8 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const syncSession = (event: StorageEvent) => {
-      if (event.storageArea !== localStorage || (event.key !== 'token' && event.key !== null)) return;
-      if (localStorage.getItem('token') === useAuthStore.getState().token) return;
+      if (event.storageArea !== localStorage || (event.key !== 'sessionId' && event.key !== null)) return;
+      if (localStorage.getItem('sessionId') === useAuthStore.getState().sessionId) return;
       endSession();
       window.location.reload();
     };
