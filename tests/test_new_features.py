@@ -72,7 +72,7 @@ class NewFeaturesTests(unittest.TestCase):
     def _auth_headers(self, email: str = "tester@example.com"):
         res = self.client.post(
             "/auth/register",
-            json={"name": "Tester", "email": email, "password": "password123"},
+            json={"name": "Tester", "email": email, "password": "orchard sparrow blue trail"},
         )
         self.assertEqual(res.status_code, 200, res.text)
         return {"Authorization": f"Bearer {res.json()['access_token']}"}
@@ -194,14 +194,14 @@ class NewFeaturesTests(unittest.TestCase):
         # Reset token cannot access authenticated routes
         self.assertEqual(self.client.get("/auth/me", headers={"Authorization": f"Bearer {rtoken}"}).status_code, 401)
 
-        reset = self.client.post("/auth/reset-password", json={"token": rtoken, "new_password": "newpassword123"})
+        reset = self.client.post("/auth/reset-password", json={"token": rtoken, "new_password": "indigo sail walnut bridge"})
         self.assertEqual(reset.status_code, 200)
 
         # Single-use token check
-        reuse = self.client.post("/auth/reset-password", json={"token": rtoken, "new_password": "anotherpassword"})
+        reuse = self.client.post("/auth/reset-password", json={"token": rtoken, "new_password": "another test field moon"})
         self.assertEqual(reuse.status_code, 400)
 
-        login = self.client.post("/auth/login", json={"email": "verify@example.com", "password": "newpassword123"})
+        login = self.client.post("/auth/login", json={"email": "verify@example.com", "password": "indigo sail walnut bridge"})
         self.assertEqual(login.status_code, 200)
 
     def test_multi_format_folders_and_web_loader(self):
