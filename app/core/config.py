@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
 
 AI_DIAGNOSTIC_USER_IDS = {
     value.strip() for value in os.getenv("AI_DIAGNOSTIC_USER_IDS", "").split(",") if value.strip()
@@ -16,9 +16,19 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 _DEV_FALLBACK_SECRET = "dev-only-insecure-secret-key-change-me"
 _raw_secret = os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET_KEY")
-if not _raw_secret:
-    if ENVIRONMENT == "production":
-        raise RuntimeError("SECRET_KEY environment variable must be set in production.")
+if ENVIRONMENT == "production":
+    # Validate without silently changing the bytes used to sign existing tokens.
+    candidate = (_raw_secret or "").strip()
+    if (len(candidate.encode("utf-8")) < 32 or len(set(candidate)) == 1
+            or candidate.casefold() in {
+                _DEV_FALLBACK_SECRET,
+                "replace_with_a_strong_random_secret_key",
+                "test-secret-key-for-unit-tests-only",
+            }):
+        raise RuntimeError(
+            "Production requires a private, randomly generated SECRET_KEY of at least 32 bytes."
+        )
+elif not _raw_secret:
     warnings.warn(
         "SECRET_KEY is not set; using insecure development-only fallback key.",
         RuntimeWarning,
