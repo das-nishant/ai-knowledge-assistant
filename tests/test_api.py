@@ -489,6 +489,16 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(sum_res.status_code, 200, sum_res.text)
         self.assertIn("Compact summary ok.", sum_res.json()["summary"])
         self.assertEqual(fake_llm.invoke.call_count, 2)
+        for attempt in fake_llm.invoke.call_args_list:
+            rules, source = attempt.args[0]
+            self.assertEqual(rules[0], "system")
+            self.assertIn("Omit unsupported interpretations", rules[1])
+            self.assertNotIn("Core Takeaways", rules[1])
+            self.assertNotIn("Suggested Follow-Up Questions", rules[1])
+            self.assertIn("[Page X]", rules[1])
+            self.assertNotIn("Page 50...", rules[1])
+            self.assertEqual(source[0], "human")
+            self.assertIn("Page 50...", source[1])
         self.assertEqual(self.client.get("/auth/usage", headers=headers).json()["queries_today"], 1)
         with patch("app.services.usage_service.USER_DAILY_QUERY_LIMIT", 1), \
              patch("app.api.document.extract_summary_sample") as extract:
