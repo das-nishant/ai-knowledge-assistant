@@ -22,6 +22,7 @@ from app.api.document import router as document_router, retry_pending_deletions,
 from app.api.search import router as search_router
 
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
+from app.core.cors import browser_origins
 from app.rag import embeddings
 from app.core.events import RequestLog
 from app.services.auth_limits import prune_expired
@@ -98,9 +99,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-allow_wildcard = "*" in ALLOWED_ORIGINS
+allowed_origins = browser_origins(ENVIRONMENT, ALLOWED_ORIGINS)
+allow_wildcard = "*" in allowed_origins
 cors_kwargs: dict = {
-    "allow_origins": ALLOWED_ORIGINS,
+    "allow_origins": allowed_origins,
     "allow_credentials": not allow_wildcard,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
