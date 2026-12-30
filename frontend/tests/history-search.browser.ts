@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test('a failed history search hides previous matches and recovers on retry', async ({ page }) => {
   let offline = true;
-  await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+  await page.addInitScript(() => localStorage.setItem('sessionId', 'fixture'));
   await page.route('http://127.0.0.1:8198/**', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });

@@ -4,7 +4,7 @@ test('deleting a failed rename releases the other editors', async ({ page }) => 
   let rows = ['First chat', 'Second chat'].map((title, id) => ({
     id: id + 1, title, updated_at: '2026-01-01T00:00:00Z', message_count: 1,
   }));
-  await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+  await page.addInitScript(() => localStorage.setItem('sessionId', 'fixture'));
   await page.route('http://127.0.0.1:8198/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });

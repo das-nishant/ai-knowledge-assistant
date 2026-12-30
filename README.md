@@ -221,6 +221,19 @@ your test email and password as JSON, then select **Execute**. Copy the
 in **Value**, then select **Authorize** and **Close**. Run `GET /auth/me` to
 check your profile. Swagger adds the Bearer prefix automatically.
 
+The web app sends `X-Session-ID: new` on login and registration. It receives
+an HttpOnly session cookie and a separate `session_id` for the request header.
+Both are required for browser authentication. Password changes replace both.
+The first visit after upgrading removes the old localStorage token and requires
+a fresh login. Logout clears the browser cookie and local identifier. If offline,
+only the identifier is cleared. Logout does not revoke other devices.
+
+Use the same hostname for both local servers. In production, serve the UI and
+API over HTTPS on the same site (for example `app.example.com` and
+`api.example.com`) to avoid third-party cookie blocking. Set
+`ENVIRONMENT=production` and include the exact UI origin in `ALLOWED_ORIGINS`.
+Wildcard origins cannot be used with credentialed browser requests.
+
 Only the routes in the first table are public.
 
 | Public route | Purpose |
@@ -239,6 +252,7 @@ Only the routes in the first table are public.
 |---|---|
 | `POST /diagnostics/ai` | Run active AI checks for designated operators |
 | `GET /auth/me` | Read the signed-in profile |
+| `POST /auth/logout` | Clear the browser session cookie using the matching X-Session-ID |
 | `GET /auth/usage` | Check document, storage and daily AI usage |
 | `PUT /auth/profile` | Update the display name |
 | `PUT /auth/change-password` | Change password and replace the current token |

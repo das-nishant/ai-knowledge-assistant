@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test('dashboard shows the quota failure and allows retry with the same file', async ({ page }) => {
   let attempts = 0;
-  await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+  await page.addInitScript(() => localStorage.setItem('sessionId', 'fixture'));
   await page.route('http://127.0.0.1:8198/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });

@@ -76,7 +76,6 @@ export interface UserUsage {
 }
 
 export interface AuthResponse {
-  access_token: string;
-  token_type: string;
+  session_id: string;
   user: User;
 }

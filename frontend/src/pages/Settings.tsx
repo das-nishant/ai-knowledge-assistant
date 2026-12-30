@@ -140,11 +140,11 @@ export const Settings: React.FC = () => {
     }
     setPwStatus('saving');
     try {
-      const previous = useAuthStore.getState().token;
+      const previous = useAuthStore.getState().sessionId;
       const result = await authService.changePassword(currentPw, newPw);
       const session = useAuthStore.getState();
-      if (!session.user || previous !== session.token || previous !== localStorage.getItem('token')) return;
-      session.login(result.access_token, session.user);
+      if (!session.user || previous !== session.sessionId || previous !== localStorage.getItem('sessionId')) return;
+      session.login(result.session_id, session.user);
       setPwStatus('ok');
       setPwMsg('Password changed successfully.');
       setCurrentPw('');

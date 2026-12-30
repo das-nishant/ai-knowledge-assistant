@@ -107,6 +107,45 @@ class ApiIntegrationTests(unittest.TestCase):
         token = res.json()["access_token"]
         return {"Authorization": f"Bearer {token}"}, res.json()["user"]
 
+    def test_browser_session_requires_cookie_and_matching_header(self):
+        client = TestClient(main_app.app)
+        credentials = {"email": "browser@example.com", "password": "long test river stone"}
+        created = client.post("/auth/register", headers={"X-Session-ID": "new"},
+                              json={"name": "Browser", **credentials})
+        self.assertEqual(created.status_code, 200)
+        self.assertNotIn("access_token", created.json())
+        self.assertIn("HttpOnly", created.headers["set-cookie"])
+        self.assertEqual(created.headers["cache-control"], "no-store")
+        headers = {"X-Session-ID": created.json()["session_id"]}
+        self.assertEqual(client.get("/auth/me").status_code, 401)
+        self.assertEqual(client.get("/auth/me", headers={"X-Session-ID": "other"}).status_code, 401)
+        self.assertEqual(client.post("/auth/logout").status_code, 401)
+        self.assertEqual(client.get("/auth/me", headers=headers).status_code, 200)
+        changed = client.put("/auth/change-password", headers=headers, json={
+            "current_password": credentials["password"], "new_password": "new long test forest trail",
+        })
+        self.assertEqual(changed.status_code, 200)
+        self.assertNotIn("access_token", changed.json())
+        self.assertEqual(client.get("/auth/me", headers=headers).status_code, 401)
+        rotated = {"X-Session-ID": changed.json()["session_id"]}
+        self.assertEqual(client.post("/auth/logout", headers=rotated).status_code, 204)
+        self.assertFalse(client.cookies)
+        self.assertEqual(client.get("/auth/me", headers=rotated).status_code, 401)
+
+    def test_production_browser_login_cookie(self):
+        password = "example orchard blue trail"
+        self._register_and_auth_headers(password=password)
+        with patch("app.core.browser_session.SECURE", True), \
+             patch("app.core.browser_session.COOKIE", "__Host-assistant"):
+            result = TestClient(main_app.app, base_url="https://testserver").post(
+                "/auth/login", headers={"X-Session-ID": "new"},
+                json={"email": "alice@example.com", "password": password})
+        self.assertNotIn("access_token", result.json())
+        cookie = result.headers["set-cookie"]
+        for part in ("__Host-assistant=", "HttpOnly", "Secure", "Path=/", "SameSite=none"):
+            self.assertIn(part, cookie)
+        self.assertNotIn("Domain=", cookie)
+
     def test_swagger_bearer_with_json_login(self):
         schema = self.client.get("/openapi.json").json()
         scheme = schema["components"]["securitySchemes"]["HTTPBearer"]

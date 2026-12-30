@@ -8,11 +8,11 @@ import { useDocumentStore } from './documentStore';
 
 interface AuthState {
   user: User | null;
-  token: string | null;
+  sessionId: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   profileCheck: 'pending' | 'failed' | 'ready';
-  login: (token: string, user: User) => void;
+  login: (sessionId: string, user: User) => void;
   logout: () => void;
   updateUser: (user: User) => void;
   checkAuth: () => Promise<void>;
@@ -39,26 +39,31 @@ const clearView = () => {
 
 const clearSessionCaches = () => {
   clearView();
-  localStorage.removeItem('token');
+  localStorage.removeItem('sessionId');
   localStorage.removeItem('user');
 };
 
-const savedToken = localStorage.getItem('token');
+// Discard legacy bearer credentials instead of copying them into a new session.
+if (localStorage.getItem('token') !== null) {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+}
+const savedSessionId = localStorage.getItem('sessionId');
 let userRevision = 0;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: parseStoredUser(),
-  token: savedToken || null,
-  isAuthenticated: !!savedToken,
+  sessionId: savedSessionId || null,
+  isAuthenticated: !!savedSessionId,
   isLoading: false,
-  profileCheck: savedToken ? 'pending' : 'ready',
+  profileCheck: savedSessionId ? 'pending' : 'ready',
 
-  login: (token: string, user: User) => {
+  login: (sessionId: string, user: User) => {
     userRevision++;
     if (get().user?.id !== user.id) clearView();
-    localStorage.setItem('token', token);
+    localStorage.setItem('sessionId', sessionId);
     localStorage.setItem('user', JSON.stringify(user));
-    set({ token, user, isAuthenticated: true, isLoading: false, profileCheck: 'ready' });
+    set({ sessionId, user, isAuthenticated: true, isLoading: false, profileCheck: 'ready' });
   },
 
   updateUser: (user: User) => {
@@ -67,16 +72,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ user });
   },
 
-  logout: () => {
+  logout: async () => {
+    const previous = get().sessionId;
+    try {
+      await authService.logout();
+    } catch {
+      // Offline logout must still discard the header required by the cookie.
+    }
+    if (get().sessionId !== previous || localStorage.getItem('sessionId') !== previous) return;
     userRevision++;
     clearSessionCaches();
-    set({ token: null, user: null, isAuthenticated: false, isLoading: false, profileCheck: 'ready' });
+    set({ sessionId: null, user: null, isAuthenticated: false, isLoading: false, profileCheck: 'ready' });
   },
 
   checkAuth: async () => {
-    const token = localStorage.getItem('token');
-    if (!token) {
-      set({ isAuthenticated: false, user: null, token: null, isLoading: false, profileCheck: 'ready' });
+    const sessionId = localStorage.getItem('sessionId');
+    if (!sessionId) {
+      set({ isAuthenticated: false, user: null, sessionId: null, isLoading: false, profileCheck: 'ready' });
       return;
     }
     if (get().isLoading) return;
@@ -85,7 +97,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, profileCheck: 'pending' });
     try {
       const user = await authService.getMe();
-      if (signal.aborted || localStorage.getItem('token') !== token) return;
+      if (signal.aborted || localStorage.getItem('sessionId') !== sessionId) return;
       if (requestRev !== userRevision) {
         set({ isLoading: false, profileCheck: 'ready' });
         return;
@@ -93,15 +105,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       localStorage.setItem('user', JSON.stringify(user));
       set({ user, isAuthenticated: true, isLoading: false, profileCheck: 'ready' });
     } catch (error) {
-      // The 401 interceptor may already have removed this token.
-      const active = localStorage.getItem('token');
-      if (signal.aborted || get().token !== token || (active !== null && active !== token)) return;
-      if (active === token && !(isAxiosError(error) && error.response?.status === 401)) {
+      // The 401 interceptor may already have removed this sessionId.
+      const active = localStorage.getItem('sessionId');
+      if (signal.aborted || get().sessionId !== sessionId || (active !== null && active !== sessionId)) return;
+      if (active === sessionId && !(isAxiosError(error) && error.response?.status === 401)) {
         set({ isLoading: false, profileCheck: 'failed' });
         return;
       }
       clearSessionCaches();
-      set({ token: null, user: null, isAuthenticated: false, isLoading: false, profileCheck: 'ready' });
+      set({ sessionId: null, user: null, isAuthenticated: false, isLoading: false, profileCheck: 'ready' });
     }
   },
 }));

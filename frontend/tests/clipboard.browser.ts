@@ -11,7 +11,7 @@ test('share feedback waits for clipboard permission and allows retry', async ({ 
     }
   });
   await page.addInitScript(() => {
-    localStorage.setItem('token', 'fixture');
+    localStorage.setItem('sessionId', 'fixture');
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: Reflect.get(window, 'writeClipboard') },

@@ -15,23 +15,24 @@ async function postSseStream(
   body: Record<string, unknown>,
   onToken: (token: string) => void
 ): Promise<ChatResponsePayload> {
-  const token = localStorage.getItem('token');
+  const sessionId = localStorage.getItem('sessionId');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (sessionId) {
+    headers['X-Session-ID'] = sessionId;
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
+    credentials: 'include',
     headers,
     signal: sessionSignal(),
     body: JSON.stringify(body),
   });
 
-  if (response.status === 401 && token === localStorage.getItem('token')) {
-    localStorage.removeItem('token');
+  if (response.status === 401 && sessionId && sessionId === localStorage.getItem('sessionId')) {
+    localStorage.removeItem('sessionId');
     localStorage.removeItem('user');
     if (!isPublicRoute()) {
       window.location.href = '/login';

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('verifying a different email keeps the signed-in profile', async ({ page }) => {
   const owner = { id: 1, email: 'owner@example.com', name: 'Owner' };
   await page.addInitScript((profile) => {
-    localStorage.setItem('token', 'session');
+    localStorage.setItem('sessionId', 'session');
     localStorage.setItem('user', JSON.stringify(profile));
   }, owner);
   await page.route('**/auth/me', route => route.fulfill({ json: owner }));
@@ -18,7 +18,7 @@ test('verifying a different email keeps the signed-in profile', async ({ page })
 test('verification updates only the verified flag', async ({ page }) => {
   const owner = { id: 1, email: 'owner@example.com', name: 'Owner' };
   await page.addInitScript((profile) => {
-    localStorage.setItem('token', 'session');
+    localStorage.setItem('sessionId', 'session');
     localStorage.setItem('user', JSON.stringify(profile));
   }, owner);
   await page.route('**/auth/me', route => route.fulfill({ json: owner }));

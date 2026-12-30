@@ -9,7 +9,7 @@ for (const selection of ['doc:1', 'folder:Notes']) {
     ];
     let removed = false;
     const requests: unknown[] = [];
-    await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+    await page.addInitScript(() => localStorage.setItem('sessionId', 'fixture'));
     await page.route('http://127.0.0.1:8198/**', route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/auth/me') return route.fulfill({ json: { id: 1, name: 'Tester' } });

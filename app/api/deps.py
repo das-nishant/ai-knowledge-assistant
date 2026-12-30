@@ -1,4 +1,5 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
+from app.core.browser_session import cookie_claims, HEADER
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -16,17 +17,23 @@ bearer_scheme = HTTPBearer(
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    if not credentials:
+    if credentials:
+        payload = decode_access_token(credentials.credentials)
+        if payload and "session_id" in payload:
+            raise HTTPException(401, "Invalid bearer token")
+    elif HEADER in request.headers and "authorization" not in request.headers:
+        payload = cookie_claims(request)
+    else:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication token missing",
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    payload = decode_access_token(credentials.credentials)
     if not payload or "sub" not in payload or payload.get("purpose") not in (None, "access"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

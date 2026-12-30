@@ -22,7 +22,7 @@ export const Login: React.FC = () => {
 
     try {
       const res = await authService.login(email, password);
-      loginStore(res.access_token, res.user);
+      loginStore(res.session_id, res.user);
       navigate('/dashboard');
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to sign in. Please check your credentials.');

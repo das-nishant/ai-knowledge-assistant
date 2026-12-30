@@ -21,9 +21,24 @@ function profileResponse(page: Page) {
   );
 }
 
+test('legacy credentials are discarded on upgrade', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('token', 'legacy');
+    localStorage.setItem('user', JSON.stringify({ id: 1 }));
+  });
+  await page.goto('/dashboard');
+  await expect(page).toHaveURL(/\/login$/);
+  expect(await page.evaluate(() => ['token', 'user', 'sessionId'].map(key =>
+    localStorage.getItem(key)))).toEqual([null, null, null]);
+});
+
 test('register, reopen, log out and sign back in against FastAPI', async ({ page }) => {
   const { email, password } = await register(page);
-  // Keep only the token. The profile must come from the server after reload.
+  const cookies = await page.context().cookies();
+  expect(cookies.some(cookie => cookie.name === 'assistant_session' && cookie.httpOnly)).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem('token'))).toBeNull();
+  expect(await page.evaluate(() => document.cookie)).not.toContain('assistant_session=');
+  // The profile must come from the server after reload.
   await page.evaluate(() => localStorage.removeItem('user'));
   // Dispose of any in-flight registration requests before observing the cold load.
   await page.goto('about:blank');
@@ -33,6 +48,7 @@ test('register, reopen, log out and sign back in against FastAPI', async ({ page
   await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Logout' }).click();
   await expect(page).toHaveURL(/\/login$/);
+  expect((await page.context().cookies()).some(cookie => cookie.name === 'assistant_session')).toBe(false);
   await page.goto('/documents', { waitUntil: 'commit' });
   await expect(page).toHaveURL(/\/login$/);
   await page.locator('input[type=email]').fill(email);
@@ -53,7 +69,7 @@ test('an expired session clears the cached profile and redirects to login', asyn
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.locator('input[type=email]')).toBeVisible();
   expect(await page.evaluate(() => [
-    localStorage.getItem('token'), localStorage.getItem('user'),
+    localStorage.getItem('sessionId'), localStorage.getItem('user'),
   ])).toEqual([null, null]);
 });
 
@@ -69,7 +85,7 @@ test('logout in a second tab removes the first tab’s authenticated view', asyn
 
 test('expired credentials clear the session on a public page', async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('token', 'expired');
+    localStorage.setItem('sessionId', 'expired');
     localStorage.setItem('user', JSON.stringify({ id: 1 }));
   });
   await page.route('**/auth/me', route => route.fulfill({ status: 401, json: {} }));
@@ -82,7 +98,7 @@ test('expired credentials clear the session on a public page', async ({ page }) 
 for (const failure of ['offline', '503']) {
   test('session survives ' + failure + ' and recovers on retry', async ({ page }) => {
     const { email } = await register(page);
-    const stored = () => page.evaluate(() => [localStorage.getItem('token'), localStorage.getItem('user')]);
+    const stored = () => page.evaluate(() => [localStorage.getItem('sessionId'), localStorage.getItem('user')]);
     const before = await stored();
     await page.goto('about:blank');
     await page.route('**/auth/me', route => failure === 'offline'

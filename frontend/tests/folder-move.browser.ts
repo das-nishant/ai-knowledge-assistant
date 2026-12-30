@@ -5,7 +5,7 @@ test('an empty folder survives a failed move and can be used on retry', async ({
   const doc = { id: 1, filename: 'Report.pdf', status: 'indexed', uploaded_at: '2026-01-01T00:00:00Z' };
   let attempts = 0;
   await page.addInitScript(key => {
-    localStorage.setItem('token', 'fixture');
+    localStorage.setItem('sessionId', 'fixture');
     localStorage.setItem(key, JSON.stringify(['Research']));
   }, key);
   await page.route('http://127.0.0.1:8198/**', route => {

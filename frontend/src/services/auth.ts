@@ -7,7 +7,7 @@ export const authService = {
       name,
       email,
       password,
-    });
+    }, { headers: { 'X-Session-ID': 'new' } });
     return response.data;
   },
 
@@ -15,8 +15,12 @@ export const authService = {
     const response = await api.post<AuthResponse>('/auth/login', {
       email,
       password,
-    });
+    }, { headers: { 'X-Session-ID': 'new' } });
     return response.data;
+  },
+
+  async logout(): Promise<void> {
+    await api.post('/auth/logout', undefined, { timeout: 5000 });
   },
 
   async getMe(): Promise<User> {
@@ -29,8 +33,8 @@ export const authService = {
     return response.data;
   },
 
-  async changePassword(current_password: string, new_password: string): Promise<{ message: string; access_token: string }> {
-    const response = await api.put<{ message: string; access_token: string }>('/auth/change-password', {
+  async changePassword(current_password: string, new_password: string): Promise<{ message: string; session_id: string }> {
+    const response = await api.put<{ message: string; session_id: string }>('/auth/change-password', {
       current_password,
       new_password,
     });
