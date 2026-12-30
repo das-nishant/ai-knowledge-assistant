@@ -24,6 +24,7 @@ from app.api.search import router as search_router
 from app.core.config import ALLOWED_ORIGINS, ENVIRONMENT, GROQ_API_KEY
 from app.rag import embeddings
 from app.core.events import RequestLog
+from app.services.auth_limits import prune_expired
 from app.core.database import engine, get_db
 
 
@@ -75,6 +76,7 @@ async def lifespan(app: FastAPI):
     await anyio.to_thread.run_sync(_init_database)
     async with anyio.create_task_group() as tasks:
         tasks.start_soon(_maintenance_loop, retry_upload_cleanup)
+        tasks.start_soon(_maintenance_loop, prune_expired)
         tasks.start_soon(_maintenance_loop, retry_pending_deletions)
         # In-memory SQLite cannot survive restarts and may be thread-local.
         if engine.dialect.name == "postgresql" or (
@@ -102,7 +104,7 @@ cors_kwargs: dict = {
     "allow_credentials": not allow_wildcard,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
-    "expose_headers": ["X-Request-ID", "X-Total-Count"],
+    "expose_headers": ["X-Request-ID", "X-Total-Count", "Retry-After"],
 }
 if not allow_wildcard and ENVIRONMENT != "production":
     cors_kwargs["allow_origin_regex"] = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
