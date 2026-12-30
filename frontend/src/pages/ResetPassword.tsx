@@ -1,3 +1,4 @@
+import { passwordLengthError, passwordHint } from '../utils/password';
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/auth';
@@ -22,8 +23,9 @@ export const ResetPassword: React.FC = () => {
       setError('Missing password reset token. Please request a new reset link.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    const lengthError = passwordLengthError(password);
+    if (lengthError) {
+      setError(lengthError);
       return;
     }
     if (password !== confirmPassword) {
@@ -91,7 +93,7 @@ export const ResetPassword: React.FC = () => {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder={passwordHint}
                   className="w-full pl-10 pr-11 py-2.5 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-indigo-500"
                 />
                 <button

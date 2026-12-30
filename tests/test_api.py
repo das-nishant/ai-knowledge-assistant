@@ -98,7 +98,7 @@ class ApiIntegrationTests(unittest.TestCase):
         Base.metadata.drop_all(bind=TEST_ENGINE)
         Base.metadata.create_all(bind=TEST_ENGINE)
 
-    def _register_and_auth_headers(self, email="alice@example.com", name="Alice Dev", password="password123"):
+    def _register_and_auth_headers(self, email="alice@example.com", name="Alice Dev", password="orchard sparrow blue trail"):
         res = self.client.post(
             "/auth/register",
             json={"name": name, "email": email, "password": password},
@@ -118,7 +118,7 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertEqual(paths[path][method]["security"], [{"HTTPBearer": []}])
 
         _, user = self._register_and_auth_headers()
-        login = self.client.post("/auth/login", json={"email": user["email"], "password": "password123"})
+        login = self.client.post("/auth/login", json={"email": user["email"], "password": "orchard sparrow blue trail"})
         self.assertEqual(login.status_code, 200)
         token = login.json()["access_token"]
         profile = self.client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -217,7 +217,7 @@ class ApiIntegrationTests(unittest.TestCase):
         from app.models.user import User
 
         self._register_and_auth_headers()
-        payload = {"name": "Other", "email": "ALICE@example.com", "password": "another123"}
+        payload = {"name": "Other", "email": "ALICE@example.com", "password": "second test green river"}
         # Both requests saw a free address before the first transaction committed.
         with patch("app.api.auth.get_user_by_email", return_value=None):
             response = self.client.post("/auth/register", json=payload)
@@ -235,7 +235,7 @@ class ApiIntegrationTests(unittest.TestCase):
         duplicate.diag = SimpleNamespace(table_name="users", constraint_name="ix_users_email")
         with patch.object(TestingSessionLocal.class_, "commit", side_effect=IntegrityError("INSERT", {}, duplicate)):
             response = self.client.post("/auth/register", json={
-                "name": "Alice", "email": "alice@example.com", "password": "password123",
+                "name": "Alice", "email": "alice@example.com", "password": "orchard sparrow blue trail",
             })
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"detail": "Email address already registered"})
@@ -246,7 +246,7 @@ class ApiIntegrationTests(unittest.TestCase):
         error = IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed: users.id"))
         with patch.object(TestingSessionLocal.class_, "commit", side_effect=error):
             response = self.client.post("/auth/register", json={
-                "name": "Alice", "email": "alice@example.com", "password": "password123",
+                "name": "Alice", "email": "alice@example.com", "password": "orchard sparrow blue trail",
             })
         self.assertEqual(response.status_code, 503)
 
@@ -254,7 +254,7 @@ class ApiIntegrationTests(unittest.TestCase):
         # Whitespace-only name must fail validation
         bad_reg = self.client.post(
             "/auth/register",
-            json={"name": "   ", "email": "ws@example.com", "password": "password123"},
+            json={"name": "   ", "email": "ws@example.com", "password": "orchard sparrow blue trail"},
         )
         self.assertEqual(bad_reg.status_code, 422)
 
@@ -272,14 +272,14 @@ class ApiIntegrationTests(unittest.TestCase):
         # Wrong current password rejected
         bad_pw = self.client.put(
             "/auth/change-password",
-            json={"current_password": "wrong", "new_password": "newpassword123"},
+            json={"current_password": "wrong", "new_password": "indigo sail walnut bridge"},
             headers=headers,
         )
         self.assertEqual(bad_pw.status_code, 400)
 
         ok_pw = self.client.put(
             "/auth/change-password",
-            json={"current_password": "password123", "new_password": "newpassword123"},
+            json={"current_password": "orchard sparrow blue trail", "new_password": "indigo sail walnut bridge"},
             headers=headers,
         )
         self.assertEqual(ok_pw.status_code, 200)
@@ -290,7 +290,7 @@ class ApiIntegrationTests(unittest.TestCase):
         # Login works with new password
         login_res = self.client.post(
             "/auth/login",
-            json={"email": "alice@example.com", "password": "newpassword123"},
+            json={"email": "alice@example.com", "password": "indigo sail walnut bridge"},
         )
         self.assertEqual(login_res.status_code, 200)
 
