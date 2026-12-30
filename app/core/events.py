@@ -13,6 +13,26 @@ logger = logging.getLogger("uvicorn.error.assistant")
 request_id = ContextVar("request_id", default=None)
 
 
+def _omit_access_record(record: logging.LogRecord) -> bool:
+    # RequestLog already emits a safe summary. Uvicorn includes the raw URL.
+    return False
+
+
+def _sanitize_server_error(record: logging.LogRecord) -> bool:
+    # Starlette re-raises even handled 500s to the ASGI server.
+    if record.exc_info:
+        error = record.exc_info[1]
+        record.msg = "Server error (%s)"
+        record.args = (type(error).__name__,)
+        record.exc_info = record.exc_text = record.stack_info = None
+    return True
+
+
+def configure_server_logging() -> None:
+    logging.getLogger("uvicorn.access").addFilter(_omit_access_record)
+    logging.getLogger("uvicorn.error").addFilter(_sanitize_server_error)
+
+
 def failure(event: str, error: Exception, document_id: int | None = None):
     logger.warning(json.dumps({
         "event": event,
