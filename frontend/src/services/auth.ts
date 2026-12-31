@@ -1,6 +1,22 @@
 import { api } from './api';
 import type { AuthResponse, User, UserUsage } from '../types';
 
+export class SessionCheckError extends Error {}
+
+async function confirmSession(session: AuthResponse, registered = false): Promise<AuthResponse> {
+  try {
+    // Verify the new cookie before replacing the current tab's session.
+    const { data } = await api.get<User>('/auth/me', {
+      headers: { 'X-Session-ID': session.session_id }, timeout: 15000,
+    });
+    if (data.id !== session.user.id) throw new Error('Session changed');
+    return { session_id: session.session_id, user: data };
+  } catch {
+    const prefix = registered ? 'Account created. ' : '';
+    throw new SessionCheckError(prefix + 'Could not confirm your session. Check your connection, allow cookies for this site and sign in again.');
+  }
+}
+
 export const authService = {
   async register(name: string, email: string, password: string): Promise<AuthResponse> {
     const response = await api.post<AuthResponse>('/auth/register', {
@@ -8,7 +24,7 @@ export const authService = {
       email,
       password,
     }, { headers: { 'X-Session-ID': 'new' } });
-    return response.data;
+    return confirmSession(response.data, true);
   },
 
   async login(email: string, password: string): Promise<AuthResponse> {
@@ -16,7 +32,7 @@ export const authService = {
       email,
       password,
     }, { headers: { 'X-Session-ID': 'new' } });
-    return response.data;
+    return confirmSession(response.data);
   },
 
   async logout(): Promise<void> {

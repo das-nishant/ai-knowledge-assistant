@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { authService } from '../services/auth';
+import { authService, SessionCheckError } from '../services/auth';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { Bot, Mail, Lock, ArrowRight, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
@@ -25,7 +25,7 @@ export const Login: React.FC = () => {
       loginStore(res.session_id, res.user);
       navigate('/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to sign in. Please check your credentials.');
+      setError(err instanceof SessionCheckError ? err.message : err.response?.data?.detail || 'Failed to sign in. Please check your credentials.');
     } finally {
       setIsLoading(false);
     }
