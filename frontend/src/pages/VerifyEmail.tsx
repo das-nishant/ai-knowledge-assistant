@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useEmailToken } from '../utils/useEmailToken';
 import { authService } from '../services/auth';
 import { useAuthStore } from '../store/authStore';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { Bot, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
 
 export const VerifyEmail: React.FC = () => {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token') || '';
+  const token = useEmailToken();
   const { isAuthenticated, updateUser } = useAuthStore();
 
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>(token ? 'verifying' : 'error');

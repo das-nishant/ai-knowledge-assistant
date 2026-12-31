@@ -1,13 +1,13 @@
 import { passwordLengthError, passwordHint } from '../utils/password';
 import React, { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useEmailToken } from '../utils/useEmailToken';
 import { authService } from '../services/auth';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { Bot, Lock, Eye, EyeOff, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export const ResetPassword: React.FC = () => {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token') || '';
+  const token = useEmailToken();
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
