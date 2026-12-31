@@ -2,7 +2,7 @@ import { passwordLengthError, passwordHint } from '../utils/password';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { authService } from '../services/auth';
+import { authService, SessionCheckError } from '../services/auth';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { Bot, Mail, Lock, User as UserIcon, ArrowRight, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
@@ -41,7 +41,7 @@ export const Register: React.FC = () => {
       loginStore(res.session_id, res.user);
       navigate('/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to create account. Please try again.');
+      setError(err instanceof SessionCheckError ? err.message : err.response?.data?.detail || 'Failed to create account. Please try again.');
     } finally {
       setIsLoading(false);
     }
