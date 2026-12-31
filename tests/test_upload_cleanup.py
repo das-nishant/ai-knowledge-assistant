@@ -9,6 +9,30 @@ from app.api import document
 
 
 class UploadTests(unittest.TestCase):
+    def test_locked_rejected_uploads_are_retried(self):
+        case = fixtures.ApiIntegrationTests()
+        case.setUpClass()
+        case.setUp()
+        headers, _ = case._register_and_auth_headers()
+        with (
+            TemporaryDirectory() as folder,
+            patch.object(document, "UPLOAD_DIR", folder),
+            patch.object(document, "upload_collection_id", return_value="test"),
+            patch.object(document, "fetch_url_document", return_value=("demo.txt", "demo")),
+            patch.object(document, "create_document", side_effect=RuntimeError("insert failed")),
+        ):
+            with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+                for route, kwargs in (
+                    ("upload", {"files": {"file": ("notes.txt", b"demo", "text/plain")}}),
+                    ("from-url", {"json": {"url": "https://example.org"}}),
+                ):
+                    result = case.client.post("/documents/" + route, headers=headers, **kwargs)
+                    self.assertEqual(result.status_code, 503)
+                document.retry_upload_cleanup()
+            self.assertEqual(len(list(Path(folder).rglob("*.unconfirmed"))), 2)
+            document.retry_upload_cleanup()
+            self.assertFalse(any(p.is_file() for p in Path(folder).rglob("*")))
+
     def test_both_ingestion_routes_run_quota_checks_outside_event_loop(self):
         case = fixtures.ApiIntegrationTests()
         case.setUpClass()

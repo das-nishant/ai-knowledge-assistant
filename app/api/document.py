@@ -241,6 +241,18 @@ def retry_upload_cleanup(cursor=0):
     return 0
 
 
+def _discard_upload(path: Path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        failure("upload_cleanup_failed", exc)
+        # Reuse the ownership-checked retry job even for pre-commit failures.
+        try:
+            path.with_name(path.name + ".unconfirmed").touch()
+        except OSError as marker_error:
+            failure("upload_cleanup_marker_failed", marker_error)
+
+
 def _commit_upload(db: Session, path: Path):
     try:
         db.commit()
@@ -329,10 +341,7 @@ def upload_document(
         raise HTTPException(503, "Document storage unavailable.") from exc
     finally:
         if created and not prepared:
-            try:
-                file_path.unlink(missing_ok=True)
-            except OSError as exc:
-                failure("upload_cleanup_failed", exc)
+            _discard_upload(file_path)
 
     # A lost commit acknowledgement can mean SQL already owns this file.
     # Never unlink after sending COMMIT without reconciling the database first.
@@ -411,10 +420,7 @@ def ingest_url_document(
         raise HTTPException(503, "Document storage unavailable.") from exc
     finally:
         if created and not prepared:
-            try:
-                file_path.unlink(missing_ok=True)
-            except OSError as exc:
-                failure("url_upload_cleanup_failed", exc)
+            _discard_upload(file_path)
 
     _commit_upload(db, file_path)
     background_tasks.add_task(
