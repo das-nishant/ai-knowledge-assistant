@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 import os
 from pathlib import Path
 import asyncio
@@ -447,6 +448,14 @@ def update_document_folder(
     return DocumentResponse.model_validate(doc)
 
 
+def _valid_summary_pages(summary: str, excerpts: str, total: int) -> bool:
+    """Check reference numbers against this attempt's excerpt headers."""
+    pages = set(re.findall(rf"(?m)^\[Page ([1-9][0-9]*) of {total}\]\n", excerpts))
+    references = re.findall(r"\[Page ([1-9][0-9]*)\]", summary)
+    markers = re.findall(r"\[\s*pages?\b", summary, flags=re.IGNORECASE)
+    return bool(references) and len(markers) == len(references) and set(references) <= pages
+
+
 def _document_kind_label(filename: str) -> str:
     lower = (filename or "").lower()
     if lower.startswith("youtube - "):
@@ -543,13 +552,17 @@ List concrete details, including named tools, examples and metrics when present.
             summary_text = (getattr(res, "content", "") or "").strip()
             if not summary_text:
                 raise EmptyOutput()
-            break
         except Exception as exc:
             limit = provider_limit(exc)
             if attempt == 0 and (limit or isinstance(exc, EmptyOutput)):
                 continue
             failure("summary_retry_failed" if attempt else "summary_failed", exc, document_id)
             raise provider_error(exc, "summary") from exc
+
+        if _valid_summary_pages(summary_text, excerpts, total_pages):
+            break
+        if attempt:
+            raise HTTPException(502, "Summary citations could not be verified. Please retry.")
 
     return DocumentSummaryResponse(
         document_id=document_id,

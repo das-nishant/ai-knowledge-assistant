@@ -7,6 +7,14 @@ import test_api as fixtures
 
 
 class SummaryErrors(unittest.TestCase):
+    def test_only_sampled_pages_are_accepted(self):
+        from app.rag.loader import _sample_pages
+        sample, total = _sample_pages(9, lambda _: "Text\n\n[Page 4 of 9]\nBody", 2, 500)
+        valid = fixtures.document_api._valid_summary_pages
+        self.assertTrue(valid("Fact [Page 1] [Page 9]", sample, total))
+        for summary in ("[Page 1] [Page 4]", "[Page 10]", "[Page 1] [Pages 2-3]", "No citation"):
+            self.assertFalse(valid(summary, sample, total))
+
     def test_summary_reports_final_provider_result(self):
         case = fixtures.ApiIntegrationTests()
         case.setUpClass()
@@ -30,7 +38,11 @@ class SummaryErrors(unittest.TestCase):
             ([limited, empty], 502, "empty summary"),
             ([RuntimeError("413"), RuntimeError("413")], 502, "size limit"),
             ([ValueError("private details")], 503, "unavailable"),
-            ([empty, SimpleNamespace(content="Recovered")], 200, "Recovered"),
+            ([empty, SimpleNamespace(content="Recovered [Page 1]")], 200, "Recovered"),
+            ([SimpleNamespace(content="Missing"), SimpleNamespace(content="Bad [Page 2]")],
+             502, "citations"),
+            ([SimpleNamespace(content="Bad [Page 0]"), SimpleNamespace(content="OK [Page 1]")],
+             200, "OK [Page 1]"),
             (None, 503, "unavailable"),
         ]
         for responses, code, message in cases:

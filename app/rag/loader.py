@@ -280,7 +280,10 @@ def _sample_pages(
 
     sampled.sort(key=lambda item: item[0])
     labels = [f"[Page {idx + 1} of {total_pages}]\n" for idx, _ in sampled]
-    return _fit_sections(labels, [text for _, text in sampled], max_chars), total_pages
+    # Keep source text from being mistaken for a generated page header.
+    texts = [re.sub(r"(?m)^\[Page (?=[0-9]+ of [0-9]+\])", "[Source page ", text)
+             for _, text in sampled]
+    return _fit_sections(labels, texts, max_chars), total_pages
 
 
 def compact_summary_sample(sample: str, max_chars: int) -> str:

@@ -518,10 +518,10 @@ class ApiIntegrationTests(unittest.TestCase):
         fake_llm = MagicMock()
         fake_llm.invoke.side_effect = [
             RuntimeError("413 rate_limit_exceeded TPM"),
-            MagicMock(content="## 📌 Executive Summary\nCompact summary ok."),
+            MagicMock(content="## 📌 Executive Summary\nCompact summary ok. [Page 1]"),
         ]
 
-        with patch("app.api.document.extract_summary_sample", return_value=("Page 1...\n\nPage 50...", 50)), \
+        with patch("app.api.document.extract_summary_sample", return_value=("[Page 1 of 50]\nPage 1...\n\n[Page 50 of 50]\nPage 50...", 50)), \
              patch("app.api.document.ChatGroq", return_value=fake_llm):
             sum_res = self.client.post(f"/documents/{doc_id}/summary", headers=headers)
 
