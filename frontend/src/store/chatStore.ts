@@ -43,7 +43,7 @@ interface ChatState extends Composer {
   clearError: () => void;
   setSelectedDocumentId: (docId: number | null) => void;
   setSelectedFolder: (folder: string | null) => void;
-  fetchConversations: () => Promise<void>;
+  fetchConversations: (refresh?: boolean) => Promise<void>;
   searchMatch: number | null;
   selectConversation: (conversationId: number, messageId?: number) => Promise<void>;
   startNewChat: () => void;
@@ -57,6 +57,7 @@ interface ChatState extends Composer {
 // Invalidate pending results even when the same conversation is reopened.
 let view = 0;
 let list = 0;
+let pendingList: { revision: number; promise: Promise<void> } | undefined;
 // Only the newest list request can commit. Overlay renames completed during that request.
 let pendingTitles: Map<number, string> | undefined;
 let session = 0;
@@ -88,27 +89,34 @@ export const useChatStore = create<ChatState>((set, get) => ({
   setSelectedFolder: (folder: string | null) =>
     set({ scopeEdited: true, selectedFolder: folder, ...(folder !== null ? { selectedDocumentId: null } : {}) }),
 
-  fetchConversations: async () => {
+  fetchConversations: (refresh = false) => {
+    if (!refresh && pendingList?.revision === list) return pendingList.promise;
     const request = ++list;
-    const titles = new Map<number, string>();
-    pendingTitles = titles;
-    set({ isLoadingConversations: true, conversationsFailed: false });
-    try {
-      const convs = await chatService.getConversations();
-      if (request !== list) return;
-      const conversations = convs.items.map(row =>
-        titles.has(row.id) ? { ...row, title: titles.get(row.id)! } : row
-      );
-      set({ conversations, conversationCount: convs.total, isLoadingConversations: false });
-    } catch {
-      if (request !== list) return;
-      set({
-        conversationsFailed: true,
-        isLoadingConversations: false,
-      });
-    } finally {
-      if (pendingTitles === titles) pendingTitles = undefined;
-    }
+    const load = async () => {
+      const titles = new Map<number, string>();
+      pendingTitles = titles;
+      set({ isLoadingConversations: true, conversationsFailed: false });
+      try {
+        const convs = await chatService.getConversations();
+        if (request !== list) return;
+        const conversations = convs.items.map(row =>
+          titles.has(row.id) ? { ...row, title: titles.get(row.id)! } : row
+        );
+        set({ conversations, conversationCount: convs.total, isLoadingConversations: false });
+      } catch {
+        if (request !== list) return;
+        set({
+          conversationsFailed: true,
+          isLoadingConversations: false,
+        });
+      } finally {
+        if (pendingTitles === titles) pendingTitles = undefined;
+        if (pendingList?.revision === request) pendingList = undefined;
+      }
+    };
+    const promise = load();
+    pendingList = { revision: request, promise };
+    return promise;
   },
 
   selectConversation: async (conversationId: number, messageId?: number) => {
@@ -280,7 +288,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         };
       });
 
-      void get().fetchConversations();
+      void get().fetchConversations(true);
       return true;
     } catch (err: any) {
       if (request !== view) return;
@@ -370,7 +378,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         };
       });
 
-      get().fetchConversations();
+      get().fetchConversations(true);
     } catch (err: any) {
       if (request !== view) return;
       const detail = err.response?.data?.detail || err.message;
@@ -453,6 +461,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     composers.clear();
     session++;
     pendingTitles = undefined;
+    pendingList = undefined;
     view++;
     list++;
     set({
