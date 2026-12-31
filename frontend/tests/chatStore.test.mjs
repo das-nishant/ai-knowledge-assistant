@@ -141,3 +141,30 @@ test('reopened chats regenerate with the last saved filter after a session reset
     assert.equal(sent.folder, scope.scope_folder);
   }
 });
+
+test('dashboard and sidebar share reads while new sessions and writes refresh', async () => {
+  const original = chatService.getConversations;
+  const pending = [];
+  chatService.getConversations = () => {
+    const next = Promise.withResolvers();
+    pending.push(next);
+    return next.promise;
+  };
+  try {
+    state().clearAllConversations();
+    const first = state().fetchConversations();
+    assert.equal(state().fetchConversations(), first);
+    assert.equal(pending.length, 1);
+    const refreshed = state().fetchConversations(true);
+    state().clearAllConversations();
+    const current = state().fetchConversations();
+    assert.equal(pending.length, 3);
+    pending[2].resolve({ items: [], total: 0 });
+    pending[1].resolve({ items: [conversation(2)], total: 1 });
+    pending[0].resolve({ items: [conversation(1)], total: 1 });
+    await Promise.all([first, refreshed, current]);
+    assert.deepEqual(state().conversations, []);
+  } finally {
+    chatService.getConversations = original;
+  }
+});
