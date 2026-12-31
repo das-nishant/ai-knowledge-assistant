@@ -41,6 +41,12 @@ api.interceptors.response.use(
         : [];
       data.detail = messages.join(' ') || 'Please check the submitted information.';
     }
+    if (error.response?.status === 429 && error.config?.url?.startsWith('/auth/') && data) {
+      const seconds = Number(error.response.headers?.['retry-after']);
+      if (Number.isSafeInteger(seconds) && seconds > 0 && typeof data === 'object') {
+        data.detail = `Too many requests. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`;
+      }
+    }
     const activeSessionId = localStorage.getItem('sessionId');
     if (activeSessionId && error.config?.headers?.['X-Session-ID'] === activeSessionId &&
         error.config?.url !== '/auth/login' && !error.config?.signal?.aborted && error.response?.status === 401) {
