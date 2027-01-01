@@ -33,14 +33,39 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(case.client.delete(url, headers=headers).status_code, 200)
             self.assertFalse(path.exists())
 
+    def prepare_batches(self, store, retired):
+        store._client.get_max_batch_size.return_value = 2
+        store.get.return_value = {"ids": ["old"]}
+        store.embeddings.embed_documents.side_effect = lambda texts: [[1.0] for _ in texts]
+        pages = [fixtures.LCDocument(page_content=str(i)) for i in range(5)]
+        return vectorstore.prepare_index("test.pdf", document_id=1, documents=pages,
+                                         retire_after_commit=retired)
+
+    def test_batches_prepared_before_publication_and_retired_after_all_writes(self):
+        with patch.object(vectorstore, "get_vectorstore") as factory:
+            store = factory.return_value
+            retired = []
+            write = self.prepare_batches(store, retired)
+            calls = store.embeddings.embed_documents.call_args_list
+            self.assertEqual([len(c.args[0]) for c in calls], [2, 2, 1])
+            store._collection.upsert.assert_not_called()
+            self.assertEqual(retired, [])
+            write()
+            writes = store._collection.upsert.call_args_list
+            self.assertEqual([c.kwargs["documents"] for c in writes], [c.args[0] for c in calls])
+            self.assertEqual(retired, ["old"])
+            store.delete.assert_not_called()
+
     def test_failed_write_only_removes_new_chunks(self):
         with patch.object(vectorstore, "get_vectorstore") as factory:
             store = factory.return_value
-            store.get.return_value = {"ids": ["old"]}
-            store._collection.upsert.side_effect = RuntimeError("failed")
-            with self.assertRaises(RuntimeError):
-                vectorstore.create_vectorstore("test.pdf", document_id=1,
-                    documents=[fixtures.LCDocument(page_content="hello")])
-            ids = store._collection.upsert.call_args.kwargs["ids"]
-            self.assertNotIn("old", ids)
-            store.delete.assert_called_once_with(ids=ids)
+            retired = []
+            write = self.prepare_batches(store, retired)
+            store._collection.upsert.side_effect = [None, RuntimeError("failed")]
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                write()
+            ids = [c.kwargs["ids"] for c in store._collection.upsert.call_args_list]
+            self.assertEqual([len(batch) for batch in ids], [2, 2])
+            self.assertTrue(all("old" not in batch for batch in ids))
+            self.assertEqual([c.kwargs["ids"] for c in store.delete.call_args_list], ids)
+            self.assertEqual(retired, [])

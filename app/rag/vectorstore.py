@@ -1,5 +1,6 @@
 """Vector store utilities for the RAG pipeline."""
 import os
+from array import array
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
@@ -88,29 +89,45 @@ def prepare_index(
     if expected_collection and str(vectorstore._collection.id) != expected_collection:
         raise RuntimeError("Unexpected vector collection")
     texts = [chunk.page_content for chunk in chunks]
-    vectors = vectorstore.embeddings.embed_documents(texts)
-    return partial(_write_index, vectorstore, document_id, texts, vectors,
-                   [chunk.metadata for chunk in chunks], retire_after_commit)
+    batch_size = min(500, vectorstore._client.get_max_batch_size())
+    # Embed before the SQL claim. Keep compact float32 rows until publication.
+    batches = []
+    for start in range(0, len(texts), batch_size):
+        batch = texts[start:start + batch_size]
+        vectors = [array("f", row) for row in vectorstore.embeddings.embed_documents(batch)]
+        if len(vectors) != len(batch):
+            raise ValueError("Embedding count does not match chunk count")
+        batches.append((batch, vectors, [c.metadata for c in chunks[start:start + batch_size]]))
+    return partial(_write_index, vectorstore, document_id, batches, batch_size, retire_after_commit)
 
 
-def _write_index(vectorstore, document_id, texts, vectors, metadata, retire_after_commit):
+def _write_index(vectorstore, document_id, batches, batch_size, retire_after_commit):
     # Keep the previous index until every replacement chunk has been written.
     old_ids = []
     if document_id is not None:
         old_ids = vectorstore.get(where={"document_id": int(document_id)}, include=[])["ids"]
-    new_ids = [str(uuid4()) for _ in texts]
+    attempted = []
     try:
-        vectorstore._collection.upsert(
-            documents=texts, embeddings=vectors, metadatas=metadata, ids=new_ids,
-        )
-        if retire_after_commit is not None:
-            retire_after_commit.extend(old_ids)
-        elif old_ids:
-            vectorstore.delete(ids=old_ids)
+        for texts, vectors, metadata in batches:
+            ids = [str(uuid4()) for _ in texts]
+            attempted.append(ids)  # A failed request may already have written rows.
+            vectorstore._collection.upsert(
+                documents=texts, embeddings=[row.tolist() for row in vectors],
+                metadatas=metadata, ids=ids,
+            )
     except Exception:
-        vectorstore.delete(ids=new_ids)
+        for ids in attempted:
+            try:
+                vectorstore.delete(ids=ids)
+            except Exception as exc:
+                failure("index_rollback_failed", exc, document_id)
         raise
 
+    if retire_after_commit is not None:
+        retire_after_commit.extend(old_ids)
+    else:
+        for start in range(0, len(old_ids), batch_size):
+            vectorstore.delete(ids=old_ids[start:start + batch_size])
     return vectorstore
 
 
