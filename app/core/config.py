@@ -1,6 +1,7 @@
 import os
 import warnings
 from dotenv import load_dotenv
+from app.core.cors import email_frontend_url
 
 load_dotenv()
 
@@ -54,11 +55,7 @@ USER_STORAGE_LIMIT_BYTES = int(os.getenv("USER_STORAGE_LIMIT_MB", "250")) * 1024
 USER_DOCUMENT_LIMIT = int(os.getenv("USER_DOCUMENT_LIMIT", "100"))
 USER_DAILY_QUERY_LIMIT = int(os.getenv("USER_DAILY_QUERY_LIMIT", "200"))
 
-_default_frontend = next(
-    (origin for origin in ALLOWED_ORIGINS if origin != "*"),
-    "http://localhost:5173",
-)
-FRONTEND_URL = os.getenv("FRONTEND_URL", _default_frontend).rstrip("/")
+FRONTEND_URL = email_frontend_url(ENVIRONMENT, ALLOWED_ORIGINS, os.getenv("FRONTEND_URL"))
 SMTP_HOST = os.getenv("SMTP_HOST")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER")

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SigningSecretTests(unittest.TestCase):
     def load(self, **settings):
+        settings.setdefault("ALLOWED_ORIGINS", "https://app.example.org")
         with patch.dict(os.environ, settings, clear=True), patch("dotenv.load_dotenv"):
             return runpy.run_path(str(ROOT / "app/core/config.py"))["SECRET_KEY"]
 

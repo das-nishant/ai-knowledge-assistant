@@ -7,6 +7,7 @@ import test_api  # Configure isolated database and storage before importing the 
 from fastapi.testclient import TestClient
 
 from app.core import config
+from app.core.cors import email_frontend_url
 
 
 def client_for(environment, origins):
@@ -23,6 +24,17 @@ def preflight(client, origin):
 
 
 class CorsTests(unittest.TestCase):
+    def test_email_links_use_a_trusted_frontend(self):
+        origins = ["https://App.example:443/", "https://other.example:8443"]
+        for value in (None, "", "  "):
+            self.assertEqual(email_frontend_url("production", origins, value), "https://app.example")
+        self.assertEqual(email_frontend_url("production", origins, origins[1] + "/"), origins[1])
+        for value in ("http://localhost:5173", "https://127.0.0.1", "https://unlisted.example",
+                      "https://private@app.example", "https://app.example?next=abc"):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "FRONTEND_URL"):
+                email_frontend_url("production", origins, value)
+        self.assertEqual(email_frontend_url("development", [], None), "http://localhost:5173")
+
     def test_invalid_production_policy_stops_startup(self):
         for origin in ("*", "null", "http://example.org", "https://*.example.org",
                        "https://localhost:5173", "https://127.0.0.1", "https://[::1]",

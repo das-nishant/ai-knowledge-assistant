@@ -44,3 +44,20 @@ def browser_origins(environment: str, origins: list[str]) -> list[str]:
             "Production ALLOWED_ORIGINS must list explicit HTTPS origins "
             "such as https://app.example.com, without credentials, wildcards or paths."
         ) from None
+
+
+def email_frontend_url(environment: str, origins: list[str], configured: str | None) -> str:
+    """Build account links using the same origin policy as the browser app."""
+    value = (configured or "").strip()
+    allowed = browser_origins(environment, origins)
+    if not value:
+        return next((url for url in allowed if url != "*"), "http://localhost:5173").rstrip("/")
+    if environment != "production":
+        return value.rstrip("/")
+    try:
+        origin = _https_origin(value)
+    except ValueError:
+        origin = None
+    if origin is None or origin not in allowed:
+        raise RuntimeError("Production FRONTEND_URL must be an HTTPS origin in ALLOWED_ORIGINS.")
+    return origin
