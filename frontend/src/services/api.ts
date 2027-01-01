@@ -1,3 +1,4 @@
+import { authStorage } from './authStorage';
 import { sessionSignal } from './session';
 import axios from 'axios';
 
@@ -16,7 +17,7 @@ export const api = axios.create({
 
 api.interceptors.request.use((config) => {
   config.signal ??= sessionSignal();
-  const sessionId = localStorage.getItem('sessionId');
+  const sessionId = authStorage.getItem('sessionId');
   if (sessionId && !config.headers.has('X-Session-ID')) {
     config.headers['X-Session-ID'] = sessionId;
   }
@@ -47,11 +48,11 @@ api.interceptors.response.use(
         data.detail = `Too many requests. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`;
       }
     }
-    const activeSessionId = localStorage.getItem('sessionId');
+    const activeSessionId = authStorage.getItem('sessionId');
     if (activeSessionId && error.config?.headers?.['X-Session-ID'] === activeSessionId &&
         error.config?.url !== '/auth/login' && !error.config?.signal?.aborted && error.response?.status === 401) {
-      localStorage.removeItem('sessionId');
-      localStorage.removeItem('user');
+      authStorage.removeItem('sessionId');
+      authStorage.removeItem('user');
       if (!isPublicRoute()) {
         window.location.href = '/login';
       }

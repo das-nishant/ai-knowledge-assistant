@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { endSession } from './services/session';
+import { authStorage } from './services/authStorage';
 import { useAuthStore } from './store/authStore';
 
 import { Layout } from './components/layout/Layout';
@@ -32,8 +33,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const syncSession = (event: StorageEvent) => {
-      if (event.storageArea !== localStorage || (event.key !== 'sessionId' && event.key !== null)) return;
-      if (localStorage.getItem('sessionId') === useAuthStore.getState().sessionId) return;
+      if (!authStorage.sessionChanged(event, useAuthStore.getState().sessionId)) return;
       endSession();
       window.location.reload();
     };
