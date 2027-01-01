@@ -455,11 +455,33 @@ def update_document_folder(
 
 
 def _valid_summary_pages(summary: str, excerpts: str, total: int) -> bool:
-    """Check reference numbers against this attempt's excerpt headers."""
+    """Require cited prose on each line and only pages sampled in this attempt."""
     pages = set(re.findall(rf"(?m)^\[Page ([1-9][0-9]*) of {total}\]\n", excerpts))
     references = re.findall(r"\[Page ([1-9][0-9]*)\]", summary)
     markers = re.findall(r"\[\s*pages?\b", summary, flags=re.IGNORECASE)
-    return bool(references) and len(markers) == len(references) and set(references) <= pages
+    if not references or len(markers) != len(references) or not set(references) <= pages:
+        return False
+
+    for line in summary.splitlines():
+        line = line.strip()
+        if not line or re.fullmatch(
+            r"##\s+(?:📌\s*)?Executive Summary|##\s+(?:📊\s*)?Extracted Key Details & Facts", line
+        ):
+            continue
+        line = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line)
+        start = 0
+        for match in re.finditer(r"\[Page \d+\](?:\s*\[Page \d+\])*[.!?]?", line):
+            claim = line[start:match.start()].strip()
+            if not any(char.isalnum() for char in claim):
+                return False
+            # A later citation cannot cover an earlier, uncited sentence.
+            prose = re.sub(r"\b(?:e\.g|i\.e|Dr|Mr|Mrs|Ms|Prof|[A-Z](?:\.[A-Z])+)\.", "", claim)
+            if re.search(r"""[.!?]["'”’)*_]*\s+\S""", prose):
+                return False
+            start = match.end()
+        if line[start:].strip():
+            return False
+    return True
 
 
 def _document_kind_label(filename: str) -> str:
@@ -523,7 +545,8 @@ leadership from founding, operating history from dates, or growth from a revenue
 Preserve names, dates, amounts, units and qualifications exactly. Attribute opinions
 and forecasts to the source when explicitly present. Never claim full coverage.
 End every factual sentence and bullet with a supporting [Page X] citation using X
-from the corresponding [Page X of Y] label. Omit any claim without evidence.
+from the corresponding [Page X of Y] label. Write one sentence or bullet per line.
+Keep citations on the same line as their claim. Omit any claim without evidence.
 Keep short documents brief. A single reporting period does not establish a first year
 or a trend. Preserve the scope of dates instead of applying them to adjacent facts.
 
