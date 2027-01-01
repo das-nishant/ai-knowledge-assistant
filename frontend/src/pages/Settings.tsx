@@ -1,3 +1,4 @@
+import { authStorage } from '../services/authStorage';
 import { passwordLengthError, passwordHint } from '../utils/password';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -143,7 +144,7 @@ export const Settings: React.FC = () => {
       const previous = useAuthStore.getState().sessionId;
       const result = await authService.changePassword(currentPw, newPw);
       const session = useAuthStore.getState();
-      if (!session.user || previous !== session.sessionId || previous !== localStorage.getItem('sessionId')) return;
+      if (!session.user || previous !== session.sessionId || previous !== authStorage.getItem('sessionId')) return;
       session.login(result.session_id, session.user);
       setPwStatus('ok');
       setPwMsg('Password changed successfully.');

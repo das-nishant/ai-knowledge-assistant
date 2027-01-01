@@ -1,3 +1,4 @@
+import { authStorage } from './authStorage';
 import { fetchPage } from './pagination';
 import { api, API_BASE_URL, isPublicRoute } from './api';
 import { sessionSignal } from './session';
@@ -15,7 +16,7 @@ async function postSseStream(
   body: Record<string, unknown>,
   onToken: (token: string) => void
 ): Promise<ChatResponsePayload> {
-  const sessionId = localStorage.getItem('sessionId');
+  const sessionId = authStorage.getItem('sessionId');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -31,9 +32,9 @@ async function postSseStream(
     body: JSON.stringify(body),
   });
 
-  if (response.status === 401 && sessionId && sessionId === localStorage.getItem('sessionId')) {
-    localStorage.removeItem('sessionId');
-    localStorage.removeItem('user');
+  if (response.status === 401 && sessionId && sessionId === authStorage.getItem('sessionId')) {
+    authStorage.removeItem('sessionId');
+    authStorage.removeItem('user');
     if (!isPublicRoute()) {
       window.location.href = '/login';
     }

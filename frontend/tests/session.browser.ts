@@ -21,6 +21,30 @@ function profileResponse(page: Page) {
   );
 }
 
+for (const mode of ['blocked', 'quota'] as const) {
+  test(`session stays usable with ${mode} storage`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(mode => {
+      if (mode === 'blocked') {
+        Object.defineProperty(window, 'localStorage', {
+          get() { throw new DOMException('Storage disabled', 'SecurityError'); },
+        });
+      } else {
+        Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+      }
+    }, mode);
+    const { email } = await register(page);
+    await expect(page.getByText(email, { exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Logout' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.context().cookies()).some(cookie => cookie.name === 'assistant_session')).toBe(false);
+    await page.goto('/dashboard');
+    await expect(page.locator('input[type=email]')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
 test('legacy credentials are discarded on upgrade', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('token', 'legacy');
