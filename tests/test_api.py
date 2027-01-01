@@ -65,6 +65,36 @@ def seed_indexed_document(user_id):
 
 
 class ApiIntegrationTests(unittest.TestCase):
+    def test_clear_history_batches_message_reads_and_preserves_other_users(self):
+        from sqlalchemy import event
+        from app.models.conversation import Conversation
+        from app.models.message import Message
+        from app.repositories.conversation_repository import delete_all_conversations_by_user
+
+        _, owner = self._register_and_auth_headers()
+        _, other = self._register_and_auth_headers(email="other@example.com")
+        with TestingSessionLocal.begin() as db:
+            for user in [owner] * 100 + [other]:
+                db.add(Conversation(user_id=user["id"], messages=[
+                    Message(role="user", content="question"), Message(role="assistant", content="answer"),
+                ]))
+
+        reads = []
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                reads.append(statement)
+
+        with TestingSessionLocal() as db:
+            event.listen(TEST_ENGINE, "before_cursor_execute", record)
+            try:
+                self.assertEqual(delete_all_conversations_by_user(db, owner["id"]), 100)
+            finally:
+                event.remove(TEST_ENGINE, "before_cursor_execute", record)
+            self.assertLessEqual(len(reads), 2)
+            self.assertEqual(db.query(Conversation).one().user_id, other["id"])
+            self.assertEqual(db.query(Message).count(), 2)
+            self.assertEqual(delete_all_conversations_by_user(db, owner["id"]), 0)
+
     def test_delayed_turn_cannot_attach_to_replacement_chat(self):
         from app.repositories.conversation_repository import delete_conversation
         from fastapi import HTTPException

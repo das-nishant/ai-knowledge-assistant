@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only, selectinload
 from app.models.conversation import Conversation
+from app.models.message import Message
 
 
 def create_conversation(
@@ -73,7 +74,12 @@ def delete_conversation(
 
 
 def delete_all_conversations_by_user(db: Session, user_id: int) -> int:
-    convs = db.query(Conversation).filter(Conversation.user_id == user_id).all()
+    # Batch child lookups while preserving ORM cascades on SQLite and legacy
+    # databases. Deletion needs neither share snapshots nor message contents.
+    convs = db.query(Conversation).filter(Conversation.user_id == user_id).options(
+        load_only(Conversation.id, Conversation.user_id),
+        selectinload(Conversation.messages).load_only(Message.id, Message.conversation_id),
+    ).all()
     count = len(convs)
     for conv in convs:
         db.delete(conv)
